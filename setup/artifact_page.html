@@ -141,10 +141,10 @@ code{font-family:Consolas,"Courier New",monospace;font-size:15px;background:var(
 </svg></div>
 
 <div class="get">
- <button id="dl" disabled>Скачать autodiag-1.13.0.zip</button>
+ <button id="dl" disabled>Скачать autodiag-1.13.1.zip</button>
  <span class="state" id="dlState">Подключаю скачивание…</span>
 </div>
-<p class="note" style="margin-top:10px">Версия 1.13.0, 439 КБ. Распаковать в «Документы\autodiag» и запустить SETUP.bat. Проверено на эмуляторе и на машинах: BMW E87, Hyundai Santa Fe 2.0 CRDi (Сканматик SM2 PRO по Bluetooth).</p>
+<p class="note" style="margin-top:10px">Версия 1.13.1, 467 КБ. Распаковать в «Документы\autodiag» и запустить SETUP.bat. Проверено на эмуляторе и на машинах: BMW E87, Hyundai Santa Fe 2.0 CRDi (Сканматик SM2 PRO по Bluetooth).</p>
 <nav class="nav" aria-label="Разделы">
  <a href="#install">Поставить</a><a href="#first">Первое подключение</a><a href="#say">Что сказать мне</a>
  <a href="#adapters">Адаптеры</a><a href="#can">Умеет</a><a href="#new">Что нового</a></nav>
@@ -197,6 +197,7 @@ code{font-family:Consolas,"Courier New",monospace;font-size:15px;background:var(
 <section class="band" id="new"><div class="wrap">
 <h2>Что нового в 1.13</h2>
 <ul>
+ <li>1.13.1 - мост для других ИИ: LM Studio (локальная модель на ноутбуке - setup\LMSTUDIO.bat), Cursor, Gemini CLI и любой клиент MCP. Модель читает AGENTS.md или вызывает guide и сама понимает, что делать. Профили выбираешь ты: lite для локальных моделей (15 главных инструментов, только чтение), read, full. Толковый README на русском и английском.</li>
  <li>Учёба у сканера, живые данные: мост пишет шину, пока твой сканер показывает параметры, и по 2-3 числам с экрана («обороты 750 на ХХ, 2500 на газу») сам подбирает, где в ответе блока параметр и какой у него масштаб. Параметр сохраняется в словарь марки, и дальше запись живых данных идёт с названиями. Нужен J2534 и тройник OBD.</li>
  <li>Тест пропусков по цилиндрам: 15 с холостой и 15 с на 2500 - мост читает счётчики пропусков, которые блок мотора сам ведёт по каждому цилиндру, и говорит, какой цилиндр, когда (холостой или обороты) и сколько вспышек пропущено. План: катушку на соседний цилиндр, свеча, форсунка, компрессия; пара 1-4 / 2-3 - сдвоенная катушка, соседние цилиндры - прокладка ГБЦ, размазано - смесь, подсос, топливо, фазы.</li>
  <li>1.11.1-1.11.4 - первые настоящие машины: Сканматик SM2 PRO по Bluetooth (мост сам ставит 32-битного помощника для драйвера), старые машины на K-line - поиск блоков по адресам и другие пины разъёма, живые данные KWP с записью; BMW E-серии - свет (FRM), CAS, магнитола; Hyundai Santa Fe 2.0 CRDi (Bosch EDC15C7) - основные параметры мотора сверены со Сканматиком.</li>
@@ -272,8 +273,8 @@ document.getElementById("pinsN").innerHTML = pins(38, 66, 92, 13.2, 4.2);
 
 /* скачивание: архив - вложение страницы, сохраняем через возможность downloads */
 const btn = document.getElementById("dl"), st = document.getElementById("dlState");
-const FILE = "autodiag-1.13.0.zip";
-const ZIP_URL = "/_blob/97d79437bcabe5197e6496dd28f44244";             /* архив хранится как вложение страницы */
+const FILE = "autodiag-1.13.1.zip";
+const ZIP_URL = "/_blob/9bffd85e66db5db6eb6168475432dbd9";             /* архив хранится как вложение страницы */
 let dl = null;
 const setState = t => { st.textContent = t; };
 const noDl = () => { btn.hidden = true; setState("Скачать из этого окна нельзя: открой страницу на claude.ai или напиши мне «пришли архив» - пришлю в чат."); };
