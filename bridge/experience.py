@@ -122,3 +122,53 @@ def cars(home: Path) -> List[Dict]:
         except (OSError, ValueError):
             continue
     return sorted(out, key=lambda r: -r.get("last", 0))
+
+
+# --- случаи: жалоба + коды -> что помогло -------------------------------------------
+def _stems(text: str) -> set:
+    import re
+    return {w[:5] for w in re.findall(r"[а-яёa-z0-9]+", (text or "").lower()) if len(w) > 3}
+
+
+def add_case(home: Path, vin: str, symptoms: str, codes: List[str]) -> None:
+    """Разбор на машине: запомнить жалобу и коды (результат допишет case_note)."""
+    rec = load(home, vin)
+    cases = rec.setdefault("cases", [])
+    now = time.time()
+    if cases and now - cases[-1].get("t", 0) < 6 * 3600 and not cases[-1].get("result"):
+        cur = cases[-1]                               # та же работа: дополняем
+        cur["symptoms"] = symptoms or cur.get("symptoms", "")
+        cur["codes"] = sorted(set(cur.get("codes", [])) | set(codes))
+    else:
+        cases.append({"t": now, "symptoms": symptoms, "codes": sorted(set(codes))})
+    save(home, rec)
+
+
+def close_case(home: Path, vin: str, result: str) -> None:
+    rec = load(home, vin)
+    cases = rec.get("cases") or []
+    if cases and not cases[-1].get("result"):
+        cases[-1]["result"] = result.strip()
+        save(home, rec)
+
+
+def similar(home: Path, brand: str, codes: List[str], symptoms: str, exclude_vin: str = "",
+            limit: int = 3) -> List[Dict]:
+    """Похожие случаи на других машинах (той же марки - выше): совпали коды или слова жалобы,
+    и известно, что помогло."""
+    want_codes, want_words = set(codes), _stems(symptoms)
+    found = []
+    for rec in cars(home):
+        if exclude_vin and rec.get("vin") == exclude_vin.upper():
+            continue
+        for c in rec.get("cases", []):
+            if not c.get("result"):
+                continue
+            score = 3 * len(want_codes & set(c.get("codes", []))) + len(want_words & _stems(c.get("symptoms", "")))
+            if score <= 0:
+                continue
+            if brand and rec.get("brand") == brand:
+                score += 2
+            found.append({"score": score, "vin10": rec.get("vin", "")[:10], "brand": rec.get("brand", ""),
+                          "symptoms": c.get("symptoms", ""), "codes": c.get("codes", []), "result": c["result"]})
+    return sorted(found, key=lambda f: -f["score"])[:limit]

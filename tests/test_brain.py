@@ -37,3 +37,15 @@ def test_no_tests_left_gives_manual_plan():
     st = brain.State(causes={"egr": 6}, diagnosed=True)
     out = brain.render(st, {"egr": "Клапан EGR"}, {"egr": ["снять и осмотреть клапан"]})
     assert "проверка руками: Клапан EGR" in out and "снять и осмотреть" in out
+
+
+def test_similar_case_from_other_car(s, home):
+    from bridge import experience
+    experience.seen(home, "KMHSH81XD8U000001", brand="hyundai-kia")
+    experience.add_case(home, "KMHSH81XD8U000001", "плавают обороты на холостом", ["P0171"])
+    experience.close_case(home, "KMHSH81XD8U000001", "треснул шланг вентиляции картера")
+    s.connect("sim", "leak")
+    s.obd_scan()
+    s.diagnose("плавают обороты на холостом", "idle")
+    out = s.next_step()
+    assert "похожий случай" in out and "шланг вентиляции картера" in out, out

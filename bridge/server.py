@@ -1623,7 +1623,10 @@ def diagnose(symptoms: str = "", stage: str = "idle", compare_with: str = "") ->
     before = other if other is not None and other.stage == snap.stage else None
     report = dg.analyze(snap, other if before is None else None)
     session.write_journal({"t": time.time(), "kind": "diagnose", "symptoms": symptoms, "stage": snap.stage,
-                           "causes": [[k, pts] for k, pts, _ in report.causes]})
+                           "codes": snap.stored + snap.pending, "causes": [[k, pts] for k, pts, _ in report.causes]})
+    if session.vin:
+        from . import experience
+        experience.add_case(session.home, session.vin, symptoms, snap.stored + snap.pending)
     return (dg.render(snap, report, before) + f"\nСнимок сохранён: {saved.stem}\n" + _volts(t)
             + "\nДальше: next_step() - мост сам скажет, какой тест следующий.")
 
@@ -2465,6 +2468,17 @@ def next_step(symptoms: str = "") -> str:
         words = [w for w in (st.symptoms or "").split() if len(w) > 3]
         for w in words[:3] or [""]:
             notes += [n["text"] for n in experience.brand_notes(session.home, brand, w, 3) if n["text"] not in notes]
+    codes: List[str] = []
+    if session.journal_path is not None and session.journal_path.is_file():
+        for line in session.journal_path.read_text(encoding="utf-8", errors="replace").splitlines():
+            if '"kind": "diagnose"' in line:
+                try:
+                    codes = json.loads(line).get("codes", []) or codes
+                except ValueError:
+                    pass
+    for c in experience.similar(session.home, brand, codes, st.symptoms, session.vin or ""):
+        notes.insert(0, f"похожий случай ({c['brand']} {c['vin10']}…: {c['symptoms'] or ', '.join(c['codes'])}) - "
+                        f"помогло: {c['result']}")
     if t is None:
         return "Адаптер не подключён: connect(), потом full_check(symptoms) или diagnose(symptoms)."
     if not can_obd:
@@ -2485,6 +2499,7 @@ def case_note(text: str, brand: str = "", about: str = "", general: bool = False
     out = []
     if session.vin:
         experience.note(session.home, session.vin, text)
+        experience.close_case(session.home, session.vin, text)
         out.append(f"к машине {session.vin}")
     if general:
         if not brand.strip():
