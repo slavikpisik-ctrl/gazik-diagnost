@@ -1,6 +1,6 @@
-"""Окно Автодиага для человека: страница в браузере на этом же компьютере.
+"""Окно Газик Диагноста для человека: страница в браузере на этом же компьютере.
 
-Запуск: ярлык «Автодиаг» на рабочем столе (или python -m bridge.gui).
+Запуск: ярлык «Газик Диагност» на рабочем столе (или python -m bridge.gui).
 Сервер слушает только 127.0.0.1 - снаружи к нему не подключиться.
 Кнопки зовут те же функции, что и ИИ через мост, поэтому результат одинаковый.
 Адаптер за раз может держать кто-то один: окно или Claude.
@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
 HOME = Path(__file__).resolve().parent.parent
-os.environ.setdefault("AUTODIAG_HOME", str(HOME))
+os.environ.setdefault("GAZIK_HOME", str(HOME))
 
 from . import __version__  # noqa: E402
 from . import server as srv  # noqa: E402
@@ -165,7 +165,7 @@ class App:
             return text.replace("(diagnose stage='2500')", "(«Найти причину» → «держу 2500»)")
         if action == "clear":
             module = p.get("module") or "obd"
-            reason = (p.get("reason") or "").strip() or "мастер стёр ошибки из окна Автодиага"
+            reason = (p.get("reason") or "").strip() or "мастер стёр ошибки из окна Газик Диагноста"
             return srv.clear_dtcs(brand, module, reason)
         return f"Неизвестное действие: {action}"
 
@@ -206,7 +206,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/":
             return self._send(200, PAGE.encode("utf-8"), "text/html; charset=utf-8")
         if path == "/icon.ico":
-            icon = HOME / "setup" / "autodiag.ico"
+            icon = HOME / "setup" / "gazik.ico"
             if icon.is_file():
                 return self._send(200, icon.read_bytes(), "image/x-icon")
             return self._send(404, b"", "text/plain")
@@ -229,7 +229,7 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             return self._json({"text": "плохой запрос"}, 400)
         if self.path == "/api/quit":
-            self._json({"text": "Автодиаг закрыт. Адаптер отпущен."})
+            self._json({"text": "Газик Диагност закрыт. Адаптер отпущен."})
             if APP.stop is not None:
                 threading.Thread(target=APP.stop, daemon=True).start()
             return
@@ -301,7 +301,7 @@ PAGE = r"""<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Автодиаг</title>
+<title>Газик Диагност</title>
 <link rel="icon" href="/icon.ico">
 <style>
   :root {
@@ -377,7 +377,7 @@ PAGE = r"""<!DOCTYPE html>
     <div class="logo"><svg viewBox="0 0 24 24" fill="none" stroke="#1a1205" stroke-width="2.2"
       stroke-linecap="round"><path d="M4 16a8 8 0 1 1 16 0"/><path d="M12 16l4-5"/>
       <circle cx="12" cy="16" r="1.4" fill="#1a1205"/></svg></div>
-    <div><h1>Автодиаг</h1><div class="ver" id="ver"></div></div>
+    <div><h1>Газик Диагност</h1><div class="ver" id="ver"></div></div>
     <div class="grow"></div>
     <div class="pill"><div class="dot" id="dot"></div><span id="conn">Не подключено</span></div>
     <button class="link" id="quit" title="Закрыть программу и отпустить адаптер">Выход</button>
@@ -521,7 +521,7 @@ async function run(action, params = {}, label = '') {
     $('status').textContent = (label || 'Готово') + ' · ' + r.seconds + ' с';
     busy = false; showState(r.state);
   } catch (e) {
-    $('out').textContent = 'Программа не отвечает. Запусти ярлык «Автодиаг» заново.';
+    $('out').textContent = 'Программа не отвечает. Запусти ярлык «Газик Диагност» заново.';
     $('status').textContent = 'Нет связи с программой';
     busy = false; showState(state);
   }
@@ -558,9 +558,9 @@ $('clearYes').onclick = () => {
 };
 $('copy').onclick = () => navigator.clipboard.writeText($('out').innerText);
 $('quit').onclick = async () => {
-  if (!confirm('Закрыть Автодиаг и отпустить адаптер?')) return;
+  if (!confirm('Закрыть Газик Диагност и отпустить адаптер?')) return;
   await api('/api/quit', {});
-  document.body.innerHTML = '<div class="wrap"><h1>Автодиаг закрыт</h1><p class="hint">Открыть снова — ярлык на рабочем столе.</p></div>';
+  document.body.innerHTML = '<div class="wrap"><h1>Газик Диагност закрыт</h1><p class="hint">Открыть снова — ярлык на рабочем столе.</p></div>';
 };
 (async () => {
   await loadBrands(); await loadAdapters();

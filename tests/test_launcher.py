@@ -30,8 +30,8 @@ def test_reload_on_code_change(tmp_path, home):
     watch = tmp_path / "watch"
     watch.mkdir()
     (watch / "x.py").write_text("a = 1\n")
-    env = dict(os.environ, AUTODIAG_WATCH=str(watch), AUTODIAG_WATCH_PERIOD="0.2",
-               AUTODIAG_HOME=str(home), PYTHONPATH=str(ROOT))
+    env = dict(os.environ, GAZIK_WATCH=str(watch), GAZIK_WATCH_PERIOD="0.2",
+               GAZIK_HOME=str(home), PYTHONPATH=str(ROOT))
     proc = subprocess.Popen([sys.executable, "-m", "bridge.launcher"], cwd=str(ROOT), env=env,
                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     try:
@@ -62,9 +62,9 @@ def test_reload_on_code_change(tmp_path, home):
 
 def test_status_tells_launch_mode(monkeypatch):
     from bridge import server
-    monkeypatch.delenv("AUTODIAG_LAUNCHER", raising=False)
+    monkeypatch.delenv("GAZIK_LAUNCHER", raising=False)
     assert "напрямую" in server.status()
-    monkeypatch.setenv("AUTODIAG_LAUNCHER", "123")
+    monkeypatch.setenv("GAZIK_LAUNCHER", "123")
     assert "через пускач" in server.status()
 
 
@@ -73,7 +73,7 @@ def test_worker_state_blocks_reload_during_job(tmp_path, monkeypatch):
     from bridge import launcher, jobs
     from bridge.session import Session
     monkeypatch.setattr(launcher, "ROOT", tmp_path)
-    monkeypatch.setenv("AUTODIAG_LAUNCHER", str(os.getpid()))
+    monkeypatch.setenv("GAZIK_LAUNCHER", str(os.getpid()))
     state = tmp_path / "logs" / f"bridge_state_{os.getpid()}.json"
     s = Session(home=tmp_path)
 

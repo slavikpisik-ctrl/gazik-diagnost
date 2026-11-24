@@ -41,7 +41,7 @@ def act(base, action, **params):
 
 def test_page_and_lists(base):
     page = get(base + "/")
-    assert "Автодиаг" in page and "Ошибки всех блоков" in page
+    assert "Газик Диагност" in page and "Ошибки всех блоков" in page
     ads = json.loads(get(base + "/api/adapters"))
     assert any(a["adapter"] == "sim" and a["port"] == "leak" for a in ads)
     brands = json.loads(get(base + "/api/brands"))

@@ -297,7 +297,7 @@ def find_python(bits: int) -> Optional[str]:
     if cached and (cached[1] or now - cached[0] < 60):
         return cached[1]
     cands: List[str] = []
-    env = os.environ.get(f"AUTODIAG_PY{bits}")
+    env = os.environ.get(f"GAZIK_PY{bits}")
     if env:
         cands.append(env)
     cands += [str(ROOT / f".py{bits}" / "python.exe"), str(ROOT / f".venv{bits}" / "Scripts" / "python.exe")]
@@ -503,7 +503,7 @@ class RemoteJ2534Api:
         self.python, self.dll = python, dll
         self.dll_dirs = list(dll_dirs or [])
         env = dict(os.environ)
-        env["AUTODIAG_DLL_DIRS"] = os.pathsep.join(self.dll_dirs)
+        env["GAZIK_DLL_DIRS"] = os.pathsep.join(self.dll_dirs)
         self._queue: "queue.Queue[Optional[bytes]]" = queue.Queue()
         self._empty = queue.Empty
         self._lock = threading.Lock()

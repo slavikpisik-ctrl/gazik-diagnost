@@ -1,0 +1,57 @@
+"""Общая база опыта: обезличивание, согласие, сборка присланного."""
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+from bridge import experience, share
+from bridge import server as srv
+from bridge.session import Session
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "setup"))
+
+
+@pytest.fixture
+def s(home, monkeypatch):
+    monkeypatch.setattr(srv, "session", Session(home))
+    monkeypatch.delenv("GAZIK_SHARE_URL", raising=False)
+    yield srv
+    srv.session.detach()
+
+
+def test_bundle_is_anonymous(home):
+    vin = "KMHSH81XD8U123456"
+    experience.seen(home, vin, brand="hyundai-kia", adapter="sim")
+    experience.note(home, vin, f"машина {vin}, хозяин +7 912 345-67-89, обратка 3-й форсунки")
+    data = share.bundle(home)
+    text = json.dumps(data, ensure_ascii=False)
+    assert vin not in text and "345-67-89" not in text
+    assert data["cars"][0]["vin10"] == "KMHSH81XD8" and "обратка 3-й форсунки" in data["cars"][0]["notes"][0]
+
+
+def test_share_needs_consent_and_falls_back_to_outbox(s, home):
+    out = s.share()
+    assert "не спрашивали" in out
+    assert "не согласился" in s.share(send=True)
+    out = s.share(consent="да", send=True)
+    assert "адрес общей базы не настроен" in out
+    assert list((home / "logs" / "share" / "outbox").glob("*_share.json"))
+
+
+def test_merge_shared(home, monkeypatch):
+    import merge_shared as ms
+    monkeypatch.setattr(ms, "ROOT", home)
+    packet = {"program": "gazik-diagnost", "learned": {"hyundai-kia": {
+        "params": {"7E0": {"22 F40C": [{"pos": 0, "size": 2, "name": "Обороты", "scale": 0.25, "offset": 0}]}},
+        "notes": [{"t": "2026-11-24", "about": "D4EA", "text": "обратка 3-й форсунки"}],
+        "procedures": {"epb_open": {"name": "epb_open", "steps": []}}}},
+        "cars": [{"vin10": "KMHSH81XD8", "brand": "hyundai-kia", "support": {"7C6.7CE.22B002": True}}]}
+    stat = ms.merge_bundle(packet)
+    assert stat == {"params": 1, "notes": 1, "procedures": 1, "support": 1}
+    assert ms.merge_bundle(packet)["notes"] == 0                      # повтор не дублируется
+    learned = home / "brands" / "hyundai-kia" / "learned"
+    assert (learned / "shared" / "epb_open.json").is_file()
+    assert not (learned / "epb_open.json").exists()                  # процедура - только на проверку
+    assert json.loads((learned / "support_stats.json").read_text())["7C6.7CE.22B002"] == [2, 2]

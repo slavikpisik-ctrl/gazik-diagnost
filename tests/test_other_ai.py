@@ -48,8 +48,8 @@ def test_guide_tool_explains_work_order():
 def test_lite_over_stdio(home):
     async def run():
         p = StdioServerParameters(command=sys.executable, args=["-m", "bridge.server", "--profile", "lite"],
-                                  env={"PYTHONPATH": str(ROOT), "AUTODIAG_HOME": str(home), "PYTHONUTF8": "1",
-                                       "AUTODIAG_NO_EXTRAS": "1"})
+                                  env={"PYTHONPATH": str(ROOT), "GAZIK_HOME": str(home), "PYTHONUTF8": "1",
+                                       "GAZIK_NO_EXTRAS": "1"})
         async with stdio_client(p) as (r, w):
             async with ClientSession(r, w) as s:
                 await s.initialize()
@@ -63,14 +63,14 @@ def test_lite_over_stdio(home):
 
 
 def test_register_examples_and_lmstudio(tmp_path):
-    root = tmp_path / "autodiag"
+    root = tmp_path / "gazik"
     (root / "setup").mkdir(parents=True)
     reg.write_examples("C:/py.exe", str(root))
     lite = json.loads((root / "setup" / "other_ai" / "mcp_lite.json").read_text(encoding="utf-8"))
-    assert lite["mcpServers"]["autodiag"]["args"][-1] == "lite"
+    assert lite["mcpServers"]["gazik"]["args"][-1] == "lite"
     cfg = tmp_path / "mcp.json"
     cfg.write_text(json.dumps({"mcpServers": {"other": {"command": "x"}}}), encoding="utf-8")
     reg.add_to(cfg, "C:/py.exe", str(root))
     data = json.loads(cfg.read_text(encoding="utf-8"))
-    assert set(data["mcpServers"]) == {"other", "autodiag"}
+    assert set(data["mcpServers"]) == {"other", "gazik"}
     assert list(tmp_path.glob("mcp.json.bak-*"))

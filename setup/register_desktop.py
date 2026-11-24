@@ -1,4 +1,4 @@
-"""Прописать мост autodiag в настройки приложения Claude для компьютера.
+"""Прописать мост gazik в настройки приложения Claude для компьютера.
 
 Тогда мост видит не только вкладка Code в этой папке, но и обычный чат
 (в том числе облачный чат, открытый на ноутбуке): приложение передаёт ему
@@ -8,7 +8,7 @@
 %APPDATA%\\Claude, пакетная - в %LOCALAPPDATA%\\Claude-Data\\<пакет> (её мы
 пишем обязательно) и иногда в %LOCALAPPDATA%\\Packages\\Claude_*\\LocalCache\\Roaming\\Claude.
 Существующие настройки не трогаем: только добавляем/обновляем запись
-"autodiag", перед записью кладём резервную копию.
+"gazik", перед записью кладём резервную копию.
 
 Запуск: python setup/register_desktop.py <путь к python.exe из .venv> <корень проекта>
 """
@@ -22,7 +22,8 @@ import time
 from pathlib import Path
 from typing import List, Tuple
 
-NAME = "autodiag"
+NAME = "gazik"
+OLD_NAMES = ("autodiag",)          # прежнее имя (Автодиаг): убираем, чтобы не было двух мостов
 
 
 def config_paths(env=os.environ) -> List[Path]:
@@ -52,7 +53,7 @@ def config_paths(env=os.environ) -> List[Path]:
 
 def server_entry(python: str, root: str) -> dict:
     return {"command": python, "args": ["-m", "bridge.launcher"],   # пускач: обновления без перезапуска Claude
-            "env": {"AUTODIAG_HOME": root, "PYTHONPATH": root, "PYTHONUTF8": "1"}}
+            "env": {"GAZIK_HOME": root, "PYTHONPATH": root, "PYTHONUTF8": "1"}}
 
 
 def register(path: Path, entry: dict) -> Tuple[bool, str]:
@@ -69,11 +70,13 @@ def register(path: Path, entry: dict) -> Tuple[bool, str]:
     servers = data.get("mcpServers")
     if not isinstance(servers, dict):
         servers = {}
-    if servers.get(NAME) == entry:
+    if servers.get(NAME) == entry and not any(n in servers for n in OLD_NAMES):
         return True, f"{path}: уже прописан"
     if path.is_file():
         backup = path.with_name(path.name + time.strftime(".bak-%Y%m%d-%H%M%S"))
         shutil.copy2(path, backup)
+    for old in OLD_NAMES:
+        servers.pop(old, None)
     servers[NAME] = entry
     data["mcpServers"] = servers
     path.parent.mkdir(parents=True, exist_ok=True)

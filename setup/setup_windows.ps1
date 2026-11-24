@@ -1,4 +1,4 @@
-﻿# Установка Автодиага на Windows. Запускать через SETUP.bat (двойной щелчок).
+﻿# Установка Газик Диагноста на Windows. Запускать через SETUP.bat (двойной щелчок).
 # Файл сохранён в UTF-8 с BOM: без BOM Windows PowerShell 5.1 читает русский текст неправильно.
 $ErrorActionPreference = 'Continue'
 $root = Split-Path -Parent $PSScriptRoot
@@ -111,11 +111,11 @@ if ($LASTEXITCODE -ne 0) { Fail 'не скачались пакеты Python. П
 if ($LASTEXITCODE -ne 0) { Say 'Bluetooth LE не поставился (пакет bleak): ELM327 по BLE не будет, остальное работает.' 'Yellow' }
 
 # 4. Подключение моста к Claude: файл .mcp.json в корне папки
-$cfg = [ordered]@{ mcpServers = [ordered]@{ autodiag = [ordered]@{
+$cfg = [ordered]@{ mcpServers = [ordered]@{ gazik = [ordered]@{
     type = 'stdio'
     command = $venvPy
     args = @('-m', 'bridge.launcher')
-    env = [ordered]@{ AUTODIAG_HOME = $root; PYTHONPATH = $root; PYTHONUTF8 = '1' }
+    env = [ordered]@{ GAZIK_HOME = $root; PYTHONPATH = $root; PYTHONUTF8 = '1' }
 } } }
 $json = $cfg | ConvertTo-Json -Depth 6
 [IO.File]::WriteAllText((Join-Path $root '.mcp.json'), $json, (New-Object System.Text.UTF8Encoding $false))
@@ -134,7 +134,7 @@ New-Item -ItemType Directory -Force -Path (Join-Path $cc 'agents') | Out-Null
 Copy-Item -Force (Join-Path $root 'setup\claude\settings.json') (Join-Path $cc 'settings.json')
 Copy-Item -Force (Join-Path $root 'setup\claude\agents\*.md') (Join-Path $cc 'agents')
 
-# 4г. Ярлык «Автодиаг» на рабочем столе (окно с кнопками)
+# 4г. Ярлык «Газик Диагност» на рабочем столе (окно с кнопками)
 & (Join-Path $root 'setup\make_shortcut.ps1')
 
 # 5. Самопроверка на эмуляторе
@@ -146,11 +146,23 @@ if ($LASTEXITCODE -ne 0) { Fail 'самопроверка не прошла (п�
 # 6. Что мост видит на этом компьютере
 & $venvPy -c "from bridge.server import adapters; print(adapters())"
 
+# 7. Общая база опыта: спросить один раз
+$consent = Join-Path $root 'logs\share\consent.json'
+if (-not (Test-Path -LiteralPath $consent)) {
+    Write-Host ''
+    Say 'Делиться обезличенным опытом диагностики, чтобы база Газик Диагноста росла у всех?' 'Cyan'
+    Say 'Уходит: выученные параметры и выводы, марка и первые 10 знаков VIN (без серийного номера), что поддерживают блоки.'
+    Say 'Не уходит: полный VIN, телефоны, сырые записи шины. Передумать можно в любой момент.'
+    $ans = Read-Host 'Да или нет [да]'
+    if ($ans -match '^(н|n)') { $word = 'нет' } else { $word = 'да' }
+    & $venvPy (Join-Path $root 'setup\share_consent.py') $root $word
+}
+
 Write-Host ''
 Say 'ГОТОВО.' 'Green'
 Say 'Перезапусти приложение Claude полностью (выход из значка у часов).'
 Say 'Дальше: приложение Claude -> вкладка Code -> выбери эту папку.'
-Say 'Если спросит про сервер autodiag или про доверие к папке - разреши.'
+Say 'Если спросит про сервер gazik или про доверие к папке - разреши.'
 Say 'Проверка без машины: напиши «подключись к эмулятору и прочитай ошибки».'
-Say 'Окно с кнопками - ярлык «Автодиаг» на рабочем столе.'
-Say 'Другие ИИ: инструкция AGENTS.md; LM Studio - setup\LMSTUDIO.bat; по адресу - setup\AUTODIAG_HTTP.bat.'
+Say 'Окно с кнопками - ярлык «Газик Диагност» на рабочем столе.'
+Say 'Другие ИИ: инструкция AGENTS.md; LM Studio - setup\LMSTUDIO.bat; по адресу - setup\GAZIK_HTTP.bat.'

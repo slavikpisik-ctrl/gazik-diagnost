@@ -63,6 +63,7 @@ class Session:
         self.capture: Optional[CaptureJob] = None
         self.job = None                           # фоновый замер (jobs.Job): прогрев, долгая запись
         self.kwp_seen: set = set()                # (tx, rx) блоков, ответивших по KWP2000 (BMW E-серия)
+        self.vin: Optional[str] = None            # VIN машины на связи (для опыта машин)
         self.journal_path: Optional[Path] = None
         self._lock = threading.Lock()
         # Один разговор с адаптером за раз: инструменты Claude вызываются в разных
@@ -89,7 +90,7 @@ class Session:
 
     # -- для пускача: можно ли сейчас перезапускать мост ---------------------------------
     def state_path(self):
-        owner = os.environ.get("AUTODIAG_LAUNCHER", "")
+        owner = os.environ.get("GAZIK_LAUNCHER", "")
         return self.home / "logs" / f"bridge_state_{owner}.json" if owner else None
 
     def publish_state(self) -> None:
@@ -124,6 +125,7 @@ class Session:
 
     def detach(self) -> None:
         self.kwp_seen = set()
+        self.vin = None
         if self.job is not None and self.job.active:
             self.job.stop()
         self.keepalive.detach()

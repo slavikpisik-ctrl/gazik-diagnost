@@ -1,0 +1,7 @@
+name = "gazik-share"
+main = "worker.js"
+compatibility_date = "2025-01-01"
+
+[[r2_buckets]]
+binding = "SHARES"
+bucket_name = "gazik-share"

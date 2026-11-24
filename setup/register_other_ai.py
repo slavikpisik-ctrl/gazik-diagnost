@@ -15,12 +15,12 @@ import sys
 import time
 from pathlib import Path
 
-NAME = "autodiag"
+NAME = "gazik"
 
 
 def entry(python: str, root: str, profile: str) -> dict:
     return {"command": python, "args": ["-m", "bridge.server", "--profile", profile],
-            "env": {"PYTHONPATH": root, "PYTHONUTF8": "1", "AUTODIAG_PROFILE": profile}}
+            "env": {"PYTHONPATH": root, "PYTHONUTF8": "1", "GAZIK_PROFILE": profile}}
 
 
 def write_examples(python: str, root: str) -> Path:
@@ -41,7 +41,9 @@ def add_to(config: Path, python: str, root: str, profile: str = "lite") -> None:
         except ValueError:
             raise SystemExit(f"{config}: файл испорчен (не JSON) - поправь руками, я его не трогаю")
         shutil.copy2(config, config.with_name(config.name + f".bak-{time.strftime('%Y%m%d_%H%M%S')}"))
-    data.setdefault("mcpServers", {})[NAME] = entry(python, root, profile)
+    servers = data.setdefault("mcpServers", {})
+    servers.pop("autodiag", None)                 # прежнее имя программы
+    servers[NAME] = entry(python, root, profile)
     config.parent.mkdir(parents=True, exist_ok=True)
     config.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
@@ -57,7 +59,7 @@ def main(argv) -> int:
         cfg = Path.home() / ".lmstudio" / "mcp.json"
         add_to(cfg, python, root)
         print(f"Мост прописан в LM Studio: {cfg} (профиль lite). Перезапусти LM Studio, "
-              "в чате включи инструмент autodiag и выбери модель с поддержкой инструментов (tool use).")
+              "в чате включи инструмент gazik и выбери модель с поддержкой инструментов (tool use).")
     return 0
 
 

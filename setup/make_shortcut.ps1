@@ -1,4 +1,4 @@
-﻿# Ярлык «Автодиаг» на рабочем столе: открывает окно программы (страница в браузере).
+﻿# Ярлык «Газик Диагност» на рабочем столе: открывает окно программы (страница в браузере).
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $pyw = Join-Path $root '.venv\Scripts\pythonw.exe'
@@ -7,13 +7,15 @@ if (-not (Test-Path -LiteralPath $pyw)) {
     exit 1
 }
 $desktop = [Environment]::GetFolderPath('Desktop')
-$lnk = Join-Path $desktop 'Автодиаг.lnk'
+$old = Join-Path $desktop 'Автодиаг.lnk'
+if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Force }
+$lnk = Join-Path $desktop 'Газик Диагност.lnk'
 $shell = New-Object -ComObject WScript.Shell
 $s = $shell.CreateShortcut($lnk)
 $s.TargetPath = $pyw
 $s.Arguments = '-m bridge.gui'
 $s.WorkingDirectory = $root
-$s.IconLocation = (Join-Path $root 'setup\autodiag.ico') + ',0'
-$s.Description = 'Автодиаг: диагностика автомобиля'
+$s.IconLocation = (Join-Path $root 'setup\gazik.ico') + ',0'
+$s.Description = 'Газик Диагност: диагностика автомобиля'
 $s.Save()
 Write-Host "Ярлык готов: $lnk" -ForegroundColor Green

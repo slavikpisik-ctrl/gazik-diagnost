@@ -14,7 +14,7 @@ from typing import Dict, List, Optional
 
 def home_dir() -> Path:
     """Корень проекта (папка, где лежат bridge/, brands/, logs/)."""
-    env = os.environ.get("AUTODIAG_HOME")
+    env = os.environ.get("GAZIK_HOME")
     return Path(env) if env else Path(__file__).resolve().parent.parent
 
 

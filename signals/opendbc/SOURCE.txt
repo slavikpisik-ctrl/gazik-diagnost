@@ -1,0 +1,1 @@
+https://github.com/commaai/opendbc commit c55bd39ea2cd72cf60d7a746c56ecf67f446dd8a: opendbc/dbc и opendbc/dbc/generator (только .dbc)

@@ -82,7 +82,7 @@ def main(argv: List[str], api_factory: Optional[Callable] = None) -> int:
         if api_factory is None:
             import os
             from .transports.j2534 import J2534Api, prepare_dll_search
-            extra = [d for d in os.environ.get("AUTODIAG_DLL_DIRS", "").split(os.pathsep) if d]
+            extra = [d for d in os.environ.get("GAZIK_DLL_DIRS", "").split(os.pathsep) if d]
             prepare_dll_search(([os.path.dirname(dll)] if dll else []) + extra)
             api_factory = J2534Api
         api = api_factory(dll)

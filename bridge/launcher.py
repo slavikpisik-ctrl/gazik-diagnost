@@ -21,11 +21,11 @@ from pathlib import Path
 from typing import List, Optional
 
 ROOT = Path(__file__).resolve().parent.parent
-WATCH = Path(os.environ.get("AUTODIAG_WATCH", str(ROOT / "bridge")))
-CHECK_EVERY = float(os.environ.get("AUTODIAG_WATCH_PERIOD", "2"))
+WATCH = Path(os.environ.get("GAZIK_WATCH", str(ROOT / "bridge")))
+CHECK_EVERY = float(os.environ.get("GAZIK_WATCH_PERIOD", "2"))
 IDLE_RELOAD = 15 * 60
 STUCK_AFTER = 10 * 60   # запрос без ответа дольше этого - считаем потерянным, не ждём его
-RELOAD_ID = "autodiag-reload"
+RELOAD_ID = "gazik-reload"
 
 
 LOG_FILE = ROOT / "logs" / "launcher.log"
@@ -85,7 +85,7 @@ class Launcher:
     def start_worker(self) -> None:
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
         env = os.environ.copy()
-        env["AUTODIAG_LAUNCHER"] = str(os.getpid())
+        env["GAZIK_LAUNCHER"] = str(os.getpid())
         self.worker = subprocess.Popen(self.cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                        cwd=str(ROOT), env=env, creationflags=flags)
         threading.Thread(target=self.pump_worker, args=(self.worker,), daemon=True).start()

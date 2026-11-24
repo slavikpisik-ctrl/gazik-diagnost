@@ -1,4 +1,4 @@
-"""MCP-сервер "autodiag": инструменты, которыми Claude работает с машиной.
+"""MCP-сервер "gazik": инструменты, которыми Claude работает с машиной.
 
 Запуск:  python -m bridge.server      (stdio; так его запускает Claude)
 
@@ -54,11 +54,11 @@ INSTRUCTIONS = (
     "live_record дольше 50 с): ход и итог - job_status(wait_seconds=45). "
     "VW/Skoda/Audi/Seat примерно 2004-2012 (по UDS отвечают только двигатель и коробка): "
     "connect(..., protocol='tp20') через J2534, блоки - адресом VAG ('01', '03', '17'). "
-    "Человек может работать и сам: ярлык «Автодиаг» на рабочем столе - окно с кнопками; "
+    "Человек может работать и сам: ярлык «Газик Диагност» на рабочем столе - окно с кнопками; "
     "адаптер за раз держит кто-то один (окно или ты)."
 )
 
-server = MCPServer("autodiag", instructions=INSTRUCTIONS, version=__version__)
+server = MCPServer("gazik", title="Газик Диагност", instructions=INSTRUCTIONS, version=__version__)
 session = Session()
 
 READ = ToolAnnotations(read_only_hint=True)
@@ -377,8 +377,15 @@ def connect(adapter: str = "auto", port: str = "", bitrate: int = 500000, protoc
 @server.tool(annotations=READ)
 @_safe
 def disconnect() -> str:
-    """Отключиться от адаптера."""
+    """Отключиться от адаптера. Если человек согласился делиться опытом - обезличенный пакет
+    того, чему мост научился, уходит в общую базу (фоном, не задерживает)."""
     session.detach()
+    from . import share
+    if share.consent(session.home):
+        import threading
+        threading.Thread(target=lambda: share.send(session.home, share.bundle(session.home)),
+                         daemon=True).start()
+        return "Отключено. Опыт этой работы (обезличенно) уходит в общую базу."
     return "Отключено."
 
 
@@ -386,7 +393,7 @@ def disconnect() -> str:
 @_safe
 def status() -> str:
     """Состояние моста: версия, что подключено, напряжение, идёт ли запись шины."""
-    return f"Мост Автодиаг {__version__}, запущен {STARTED} {_launch_mode()}.\n" + _status_body()
+    return f"Мост Газик Диагност {__version__}, запущен {STARTED} {_launch_mode()}.\n" + _status_body()
 
 
 def _status_body() -> str:
@@ -442,6 +449,15 @@ def obd_scan() -> str:
     has_dict = folder in available_brands(session.home)
     hint = f"словарь марки: {folder}" if has_dict else "словаря этой марки пока нет"
     lines.append(f"VIN: {vin or 'не отдаёт'} - {brand} ({hint})")
+    if vin:
+        from . import experience
+        session.vin = vin
+        known = experience.known_text(experience.seen(session.home, vin, adapter=t.describe(), brand=folder))
+        if known:
+            lines.append(known)
+        notes = experience.brand_notes(session.home, folder) if has_dict else []
+        if notes:
+            lines.append(f"Выводы по марке из прошлых машин: {len(notes)} (garage(brand='{folder}')).")
     if t.is_can:
         lines.append("Блоки, отвечающие на OBD: " + ", ".join(f"{e:03X}" for e in ecus))
     for cid, payload in _obd(t, b"\x01\x01"):
@@ -1291,7 +1307,7 @@ def report(findings: str, title: str = "Лист диагностики", servic
     codes_html = "".join(f"<li>{esc(c)}</li>" for c in codes) or "<li>сохранённых кодов нет</li>"
     page = (f"<!DOCTYPE html><html lang='ru'><head><meta charset='utf-8'><title>{esc(title)}</title>"
             f"<style>{REPORT_CSS}</style></head><body><h1>{esc(title)}</h1>"
-            f"<div class='muted'>{esc(service.strip() or 'Автосервис')} · Автодиаг {__version__}</div>"
+            f"<div class='muted'>{esc(service.strip() or 'Автосервис')} · Газик Диагност {__version__}</div>"
             f"<h2>Автомобиль</h2><table>{table}</table><h2>Коды неисправностей</h2><ul>{codes_html}</ul>"
             f"<h2>Заключение и рекомендации</h2><pre>{esc(findings.strip())}</pre>"
             f"<div class='sign'><div>Мастер-диагност</div><div>Клиент</div></div></body></html>")
@@ -2251,7 +2267,7 @@ def _raw_blocked(data: bytes) -> Optional[str]:
 
 @server.tool(annotations=READ)
 @_safe
-def can_listen(seconds: float = 5, ids: str = "", mark_after: float = 0, top: int = 30) -> str:
+def can_listen(seconds: float = 5, ids: str = "", mark_after: float = 0, top: int = 30, brand: str = "") -> str:
     """Слушать СЫРУЮ шину CAN - самый низкий уровень: кадры, которыми блоки машины обмениваются
     между собой (обороты, педали, двери, скорость), а не диагностика. По каждому ID - частота,
     длина, последние байты и какие байты меняются.
@@ -2260,6 +2276,7 @@ def can_listen(seconds: float = 5, ids: str = "", mark_after: float = 0, top: in
     Мост сравнит до и после и покажет ID и байты (биты), которые переключились: так находим,
     где в шине этот сигнал. Счётчики и шум отсекаются.
     seconds: 1-50. ids: только эти ID в hex через запятую. Все кадры - в logs/bus/*.csv (Excel).
+    brand: ключ марки ('hyundai-kia', 'vag', 'toyota'...) - расшифровать кадры по базе opendbc.
     Машину не меняет, только слушает. J2534 слышит всё; ELM327 - только кадры своего вида
     адресов и на плотной шине теряет часть (скажет). Разъём OBD за шлюзом может показывать
     только диагностику.
@@ -2291,9 +2308,208 @@ def can_listen(seconds: float = 5, ids: str = "", mark_after: float = 0, top: in
                      "который не пропускает обмен блоков - тогда видна только диагностика.")
     elif mark:
         lines += bus.render_diff(bus.diff(frames, mark))
+    if frames and brand.strip():
+        from . import signaldb as sd
+        dbcs = sd.dbc_for(session.home, brand)
+        decoded = sd.dbc_decode(dbcs, frames) if dbcs else []
+        lines += decoded or [f"В базе кадров (opendbc) для '{brand}' совпадений нет."]
     lines.append(f"Все кадры: {path}")
     session.write_journal({"t": time.time(), "kind": "can_listen", "seconds": seconds,
                            "frames": len(frames), "mark": mark, "file": str(path)})
+    return "\n".join(lines)
+
+
+# =============================== базы сигналов и опыт ===============================
+def _signal_cmds(make: str, model: str, year: int, query: str):
+    from . import signaldb as sd
+    found = sd.find_repos(session.home, make, model)
+    if not found:
+        have = sorted({r.split("-")[0] for r in sd.repos(session.home)})
+        raise ToolError(f"в базе сигналов нет '{make} {model}'. Марки в базе: " + ", ".join(have))
+    cmds, used = [], []
+    for repo in found[:3]:
+        part = sd.search(sd.commands(session.home, repo, int(year or 0)), query)
+        new = [c for c in part if c.key not in {x.key for x in cmds}]
+        if new:
+            used.append(repo)
+            cmds += new
+    return cmds, used or found[:1]
+
+
+@server.tool(annotations=READ)
+@_safe(lock=False)
+def signals_find(make: str, model: str = "", year: int = 0, query: str = "", limit: int = 40) -> str:
+    """База сигналов (OBDb, 400+ моделей): какие параметры можно прочитать у этой машины - блок
+    (адрес запроса и ответа), запрос и названия параметров. make: 'Hyundai', 'Kia', 'Volkswagen'...
+    или ключ марки моста ('hyundai-kia', 'vag'); model: 'Santa Fe'; year - год (фильтр); query - слова
+    из названий ('odometer', 'tire', 'battery', 'gear', 'fuel'). Ничего не шлёт в машину.
+    Прочитать - signals_read с теми же make / model / year / query."""
+    from . import signaldb as sd
+    cmds, used = _signal_cmds(make, model, year, query)
+    if not cmds:
+        return f"В базе ({', '.join(used)}) по запросу '{query}' ничего не нашлось."
+    lines = [f"База сигналов OBDb ({', '.join(used)}{', год ' + str(year) if year else ''}): "
+             f"{len(cmds)} запросов, {sum(len(c.signals) for c in cmds)} параметров. Первые {min(limit, len(cmds))}:"]
+    for c in cmds[:max(1, min(int(limit), 200))]:
+        names = ", ".join(f"{s.get('name', s.get('id'))}" + (f" ({sd.unit_ru(s.get('fmt', {}).get('unit', ''))})"
+                          if sd.unit_ru(s.get('fmt', {}).get('unit', '')) else "") for s in c.signals[:6])
+        more = f" +{len(c.signals) - 6}" if len(c.signals) > 6 else ""
+        ext = " [расш. адрес - пока не читается]" if c.eax else ""
+        lines.append(f"  {c.hdr}->{c.rax or '?'} {c.svc} {c.pid}: {names}{more}{ext}")
+    lines.append("Источник: OBDb (github.com/OBDb), лицензия CC BY-SA 4.0.")
+    return "\n".join(lines)
+
+
+@server.tool(annotations=READ)
+@_safe
+def signals_read(make: str, model: str = "", year: int = 0, query: str = "", limit: int = 20,
+                 rounds: int = 1) -> str:
+    """Прочитать у машины параметры из базы сигналов (OBDb): мост сам шлёт нужные запросы
+    чтения (22 DID / 21 LID / 01 PID) нужным блокам и расшифровывает ответы по базе.
+    Те же make / model / year / query, что в signals_find; limit - сколько запросов (до 60);
+    rounds > 1 - несколько кругов и запись в CSV (до 30). Только чтение. Что блок не поддержал,
+    мост запоминает для этого VIN и в следующий раз не спрашивает - быстрее с каждым разом."""
+    import csv
+    import datetime as dt
+    from . import experience
+    from . import signaldb as sd
+    t = session.need()
+    if _tp20(t) or _kline(t):
+        raise ToolError("база сигналов читается по CAN; на K-line / TP2.0 - uds_read адресом блока")
+    cmds, used = _signal_cmds(make, model, year, query)
+    known = experience.support(session.home, session.vin)
+    cmds = [c for c in cmds if not c.eax and known.get(c.key, True)]
+    cmds = cmds[:max(1, min(int(limit), 60))]
+    if not cmds:
+        return "Нечего читать: по запросу ничего нет (или блоки этой машины в прошлый раз на это не отвечали)."
+    rounds = max(1, min(int(rounds), 30))
+    support: Dict[str, bool] = {}
+    table: List[Dict[str, object]] = []
+    last: Dict[str, Tuple[str, object, str]] = {}
+    started = time.monotonic()
+    for r in range(rounds):
+        row: Dict[str, object] = {"время, с": round(time.monotonic() - started, 2)}
+        for c in cmds:
+            if support.get(c.key) is False:
+                continue
+            tx = int(c.hdr, 16)
+            rx = int(c.rax, 16) if c.rax else (tx + 8 if tx <= 0x7FF else None)
+            try:
+                if c.hdr.upper() == "7DF":
+                    answers = [p for _, p in _obd(t, c.request, 0.5)]
+                    resp = answers[0] if answers else None
+                else:
+                    resp = t.request(tx, rx, c.request, 1.0)
+            except (NoResponse, TransportError):
+                resp = None
+            ok = bool(resp) and resp[0] == (c.request[0] + 0x40) and resp[1:c.echo_len()] == c.request[1:]
+            support[c.key] = ok
+            if not ok:
+                continue
+            for sid, val in sd.decode(c, resp).items():
+                last[sid] = val
+                row[f"{val[0]}" + (f", {sd.unit_ru(val[2])}" if sd.unit_ru(val[2]) else "")] = val[1]
+        table.append(row)
+    experience.remember_support(session.home, session.vin, support)
+    good = sum(1 for v in support.values() if v)
+    lines = [f"База {', '.join(used)}: блоки ответили на {good} запросов из {len(support)}."]
+    for sid, (name, val, unit) in list(last.items())[:80]:
+        if val is not None:
+            u = sd.unit_ru(unit)
+            lines.append(f"  {name}: {val:g}{(' ' + u) if u else ''}" if isinstance(val, (int, float))
+                         else f"  {name}: {val}")
+    if rounds > 1 and table:
+        folder = session.home / "logs" / LIVE_DIR
+        folder.mkdir(parents=True, exist_ok=True)
+        path = folder / f"{dt.datetime.now():%Y%m%d_%H%M%S}_signals.csv"
+        cols = list(dict.fromkeys(k for row in table for k in row))
+        with open(path, "w", encoding="utf-8-sig", newline="") as fh:
+            w = csv.writer(fh, delimiter=";")
+            w.writerow(cols)
+            for row in table:
+                w.writerow([_cell(row.get(k)) for k in cols])
+        lines.append(f"Запись: {path}")
+    if good == 0:
+        lines.append("Ни один блок не ответил: не та модель / год в базе, или блоки за шлюзом.")
+    if session.vin:
+        lines.append("Что не поддержано - запомнено для этого VIN.")
+    session.write_journal({"t": time.time(), "kind": "signals_read", "repos": used, "ok": good, "asked": len(support)})
+    return "\n".join(lines)
+
+
+@server.tool(annotations=LOCAL_WRITE)
+@_safe(lock=False)
+def case_note(text: str, brand: str = "", about: str = "", general: bool = False) -> str:
+    """Записать вывод по машине, чтобы мост учился с каждой машиной: что нашли, что помогло,
+    чем кончилось («была забита обратка 3-й форсунки, после замены едет»). Пишется к машине
+    на связи (по VIN). general=True и brand - ещё и в общие выводы марки (без VIN), about - мотор
+    или блок ('D4EA', 'EDC15C7', 'FRM'): на следующей такой машине мост покажет эти выводы."""
+    from . import experience
+    out = []
+    if session.vin:
+        experience.note(session.home, session.vin, text)
+        out.append(f"к машине {session.vin}")
+    if general:
+        if not brand.strip():
+            raise ToolError("для общего вывода укажи brand (ключ словаря марки)")
+        experience.brand_note(session.home, brand, text, about)
+        out.append(f"в выводы марки {brand}" + (f" ({about})" if about else ""))
+    if not out:
+        raise ToolError("машина не опознана (VIN неизвестен): укажи brand и general=True - запишу в выводы марки")
+    return "Записано " + " и ".join(out) + "."
+
+
+@server.tool(annotations=READ)
+@_safe(lock=False)
+def garage(brand: str = "", about: str = "") -> str:
+    """Опыт моста: машины, с которыми уже работали (сколько раз, чем подключались, выводы), и
+    общие выводы по марке / мотору (about). Вызывай в начале работы с незнакомой неисправностью."""
+    from . import experience
+    lines = []
+    cars = experience.cars(session.home)
+    if brand.strip():
+        cars = [c for c in cars if c.get("brand") == brand.strip().lower()]
+    if cars:
+        lines.append(f"Машины ({len(cars)}):")
+        for c in cars[:15]:
+            when = time.strftime("%d.%m.%Y", time.localtime(c.get("last", 0)))
+            last = c.get("notes", [])[-1]["text"] if c.get("notes") else "выводов нет"
+            lines.append(f"  {c['vin']} ({c.get('brand', '?')}): {c.get('visits', 0)} раз, {when}; {last}")
+    if brand.strip():
+        notes = experience.brand_notes(session.home, brand, about, 15)
+        if notes:
+            lines.append(f"Выводы по марке {brand}:")
+            lines += [f"  {n['t']} {('[' + n['about'] + '] ') if n.get('about') else ''}{n['text']}" for n in notes]
+    return "\n".join(lines) or "Опыта пока нет: он копится с каждой машиной (case_note - записать вывод)."
+
+
+@server.tool(annotations=LOCAL_WRITE)
+@_safe(lock=False)
+def share(send: bool = False, consent: str = "") -> str:
+    """Общая база опыта: чтобы база Газик Диагноста росла от всех, кто им пользуется.
+    Без параметров - показать, что ушло бы (обезличенно: выученные параметры и процедуры, выводы
+    по маркам, по машинам - первые 10 знаков VIN без серийного номера, чем подключались, что блоки
+    поддерживают; сводка сессий без сырых данных) и включено ли согласие.
+    consent='да' / 'нет' - ТОЛЬКО со слов человека в чате: включить / выключить автоотправку
+    после каждого отключения. send=True - отправить сейчас (если согласие есть)."""
+    from . import share as sh
+    c = consent.strip().lower()
+    if c:
+        if c not in ("да", "нет", "yes", "no"):
+            raise ToolError("consent - 'да' или 'нет', и только со слов человека")
+        sh.set_consent(session.home, c in ("да", "yes"))
+    data = sh.bundle(session.home)
+    learned = sum(len(v.get("params", {})) + len(v.get("procedures", {})) + len(v.get("notes", []))
+                  for v in data["learned"].values())
+    lines = [f"Согласие делиться: {'да' if sh.consent(session.home) else 'нет' if sh.consent(session.home) is False else 'не спрашивали'}.",
+             f"В пакете: марок с выученным {len(data['learned'])} (записей {learned}), машин {len(data['cars'])}, "
+             f"событий сессий {sum(data['sessions']['events'].values())}. VIN - только первые 10 знаков, "
+             "телефоны вычищены, сырых данных нет.",
+             f"Куда: {sh.url(session.home) or 'адрес общей базы не настроен - пакет ляжет в logs/share/outbox'}."]
+    if send:
+        if not sh.consent(session.home):
+            raise ToolError("человек не согласился делиться: спроси его и вызови share(consent='да')")
+        lines.append("Итог: " + sh.send(session.home, data))
     return "\n".join(lines)
 
 
@@ -2610,7 +2826,7 @@ STARTED = time.strftime("%Y-%m-%d %H:%M:%S")
 
 
 def _launch_mode() -> str:
-    if os.environ.get("AUTODIAG_LAUNCHER"):
+    if os.environ.get("GAZIK_LAUNCHER"):
         return "через пускач - обновления подхватываются сами, перезапуск Claude не нужен"
     return "напрямую (старый способ) - чтобы обновления подхватывались сами, перезапусти Claude один раз"
 
@@ -2621,7 +2837,7 @@ def _mark_started() -> None:
         out = session.home / "logs" / "bridge_started.json"
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(json.dumps({"version": __version__, "pid": os.getpid(), "started": STARTED,
-                                   "launcher": os.environ.get("AUTODIAG_LAUNCHER", "")},
+                                   "launcher": os.environ.get("GAZIK_LAUNCHER", "")},
                                   ensure_ascii=False, indent=1), encoding="utf-8")
     except OSError:
         pass
@@ -2630,7 +2846,7 @@ def _mark_started() -> None:
 @server.tool(annotations=READ)
 @_safe(lock=False)
 def guide() -> str:
-    """НАЧНИ С ЭТОГО: как работать с Автодиагом - цель, порядок работы, какой тест на какую жалобу,
+    """НАЧНИ С ЭТОГО: как работать с Газик Диагностом - цель, порядок работы, какой тест на какую жалобу,
     правила «можно / нельзя» и список инструментов. Для любого ИИ, не только Claude."""
     path = session.home / "AGENTS.md"
     if path.is_file():
@@ -2657,20 +2873,20 @@ def main(argv: Optional[List[str]] = None) -> None:
     from . import profiles
     global PROFILE
     ap = argparse.ArgumentParser(prog="python -m bridge.server",
-                                 description="Автодиаг: MCP-мост к машине для любого ИИ")
+                                 description="Газик Диагност: MCP-мост к машине для любого ИИ")
     ap.add_argument("--http", action="store_true", help="MCP по HTTP на 127.0.0.1 (для клиентов, которым нужен адрес)")
     ap.add_argument("--port", type=int, default=8766)
     ap.add_argument("--profile", choices=sorted(profiles.PROFILES), default=None,
                     help="full - всё; read - только чтение; lite - для локальных моделей")
     args = ap.parse_args(argv)
-    PROFILE = args.profile or os.environ.get("AUTODIAG_PROFILE") or ("read" if args.http else "full")
+    PROFILE = args.profile or os.environ.get("GAZIK_PROFILE") or ("read" if args.http else "full")
     profiles.apply(server, PROFILE)
     if PROFILE == "full" and not args.http:          # мост Claude: отметки для пускача и status
         _mark_started()
         from . import jobs as _jobs
         _jobs.ON_STATE.append(session.publish_state)
         session.publish_state()
-    if sys.platform == "win32" and os.environ.get("AUTODIAG_NO_EXTRAS") != "1":
+    if sys.platform == "win32" and os.environ.get("GAZIK_NO_EXTRAS") != "1":
         from . import extras
         extras.ensure_background(session.home)   # Bluetooth LE и т.п.: доставить себе фоном
         try:
@@ -2678,7 +2894,7 @@ def main(argv: Optional[List[str]] = None) -> None:
         except Exception:
             pass
     if args.http:
-        print(f"Автодиаг {__version__}: http://127.0.0.1:{args.port}/mcp, профиль {PROFILE}. "
+        print(f"Газик Диагност {__version__}: http://127.0.0.1:{args.port}/mcp, профиль {PROFILE}. "
               "Слушаю только этот компьютер. Закрой окно - мост остановится.", file=sys.stderr)
         kw = {"host": "127.0.0.1", "port": args.port}
         sec = _http_security()

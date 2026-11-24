@@ -35,8 +35,14 @@ The user interface and the AI's answers are in Russian.
 - **Learning from your scan tool:** the bridge listens to the bus while your scanner (Scanmatik, a
   dealer tool) shows live data or performs a service function. Afterwards it can do the same itself:
   named and scaled parameters, and one-command procedures.
+- **Signal databases:** the open OBDb database (400+ models, 170k parameters: odometer, tyres, gearbox,
+  battery, climate...), so the bridge knows what to ask each module of a given model; opendbc for bus frames.
+- **Experience:** the bridge remembers every car (how it connected, what modules support, conclusions)
+  and gets faster with each connection; shared conclusions per make and engine.
+- **Shared experience base:** users who opt in share anonymised experience, so the base grows from all
+  users and comes back with updates.
 - **Diagnostic report** for the customer.
-- **Button window** (desktop shortcut "Автодиаг") for working without AI.
+- **Button window** (desktop shortcut "Газик Диагност") for working without AI.
 - **Car and adapter simulator:** everything can be tried without a car.
 
 ## Adapters
@@ -46,7 +52,7 @@ The user interface and the AI's answers are in Russian.
   Vgate iCar Pro BLE, vLinker BLE).
 
 ## Install (Windows)
-1. Download and unzip, preferably to a short path such as `C:\autodiag` or `Documents\autodiag`.
+1. Download and unzip, preferably to a short path such as `C:\gazik-diagnost` or `Documents\gazik-diagnost`.
 2. Run `setup\SETUP.bat` and wait for "ГОТОВО" (done). Python is installed automatically; internet required.
 3. Fully restart the Claude app (tray icon -> Exit, then open again).
 4. Test without a car: ask "подключись к эмулятору и прочитай ошибки" ("connect to the simulator and read the codes").
@@ -61,19 +67,26 @@ The bridge is a standard MCP server and works with any MCP-capable client:
 - **Any client, by command:** ready-made configs with this computer's paths are
   `setup\other_ai\mcp_lite.json`, `mcp_read.json` and `mcp_full.json`, written by the installer:
   ```json
-  {"mcpServers": {"autodiag": {
-    "command": "C:\\autodiag\\.venv\\Scripts\\python.exe",
+  {"mcpServers": {"gazik": {
+    "command": "C:\\gazik-diagnost\\.venv\\Scripts\\python.exe",
     "args": ["-m", "bridge.server", "--profile", "lite"],
-    "env": {"PYTHONPATH": "C:\\autodiag", "PYTHONUTF8": "1"}}}}
+    "env": {"PYTHONPATH": "C:\\gazik-diagnost", "PYTHONUTF8": "1"}}}}
   ```
-- **Clients that need a URL:** `setup\AUTODIAG_HTTP.bat`, then `http://127.0.0.1:8766/mcp`.
+- **Clients that need a URL:** `setup\GAZIK_HTTP.bat`, then `http://127.0.0.1:8766/mcp`.
   The bridge listens on this computer only.
 
 The model reads [AGENTS.md](AGENTS.md), or calls the `guide` tool, and knows what to do next.
 The human picks the profile:
-- `lite`: for local models; 15 core tools, read-only, short descriptions;
+- `lite`: for local models; 19 core tools, read-only, short descriptions;
 - `read`: all read-only tools;
 - `full`: everything; changes only after the human says yes.
+
+## Shared experience base
+The installer asks once whether to share. If yes, after each job an anonymised package goes to the shared
+base: learned parameters and procedures, per-make conclusions, the make and the first 10 VIN characters
+(no serial number), and which requests the modules answer. Full VINs, phone numbers and raw bus recordings
+are never sent. Shared procedures never become runnable by themselves; they wait for review. Opt out any time
+(the `share` tool). The receiver lives in `setup/share_receiver` (free on Cloudflare).
 
 ## Safety: allowed / not allowed
 - **Free:** reading, module search, logs and bus recordings.
@@ -98,7 +111,8 @@ Covered by 160+ tests on simulators. Real cars so far:
 ## Layout
 ```
 bridge/      the bridge: protocols (OBD-II, UDS, KWP2000, TP2.0, K-line), adapters, tests, analysis
-brands/      per-make module dictionaries; what was learned from scan tools (learned/)
+brands/      per-make module dictionaries; what was learned from scan tools and conclusions (learned/)
+signals/     signal databases: OBDb (CC BY-SA 4.0) and opendbc (MIT), see signals/README.md
 setup/       Windows installer, configs for Claude and other AI clients, the button window
 tests/       simulator-based tests
 AGENTS.md    guide for any AI model (generated from the bridge: python -m bridge.agents_doc)

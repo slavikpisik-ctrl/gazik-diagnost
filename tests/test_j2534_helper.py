@@ -66,7 +66,7 @@ def test_helper_cannot_load_driver():
 
 def test_find_python_and_pick_device(monkeypatch):
     j2534.forget_python_cache()
-    monkeypatch.setenv("AUTODIAG_PY64", sys.executable)
+    monkeypatch.setenv("GAZIK_PY64", sys.executable)
     assert j2534.find_python(64) == sys.executable
     j2534.forget_python_cache()
     if sys.platform != "win32":

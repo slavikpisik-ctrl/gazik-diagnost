@@ -1,0 +1,4 @@
+{
+  "url": "",
+  "note": "Адрес общей базы опыта (HTTPS POST, JSON). Пусто - пакеты копятся в logs/share/outbox. Приёмник: setup/share_receiver."
+}

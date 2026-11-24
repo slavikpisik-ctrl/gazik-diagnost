@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Автодиаг</title>
+<title>Газик Диагност</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@600;700&family=Barlow:wght@400;600&display=swap" rel="stylesheet">
@@ -68,7 +68,7 @@ code{font-family:Consolas,"Courier New",monospace;font-size:15px;background:var(
 </head>
 <body>
 <header class="band hero"><div class="wrap">
-<h1>Автодиаг</h1>
+<h1>Газик Диагност</h1>
 <p class="lead">ИИ-автодиагност: я сам говорю с машиной через адаптер в разъёме OBD — от общего OBD и блоков марки до сырых кадров CAN. Ты у машины, ноутбук рядом, я в чате.</p>
 
 <div class="fig wide" aria-label="Схема: машина, адаптер, ноутбук с мостом, ИИ, мастер">
@@ -104,7 +104,7 @@ code{font-family:Consolas,"Courier New",monospace;font-size:15px;background:var(
   <text x="125" y="240">Машина</text><text x="370" y="240">Адаптер</text><text x="620" y="240">Ноутбук</text>
   <text x="826" y="240">ИИ (Claude)</text><text x="940" y="240">Мастер</text></g>
  <g font-size="14" class="m" text-anchor="middle">
-  <text x="125" y="262">разъём OBD-II</text><text x="370" y="262">в OBD и USB</text><text x="620" y="262">мост Автодиага</text>
+  <text x="125" y="262">разъём OBD-II</text><text x="370" y="262">в OBD и USB</text><text x="620" y="262">мост Газик Диагноста</text>
   <text x="826" y="262">думает и ведёт</text><text x="940" y="262">руки у машины</text></g>
 </svg></div>
 
@@ -141,10 +141,10 @@ code{font-family:Consolas,"Courier New",monospace;font-size:15px;background:var(
 </svg></div>
 
 <div class="get">
- <button id="dl" disabled>Скачать autodiag-1.13.1.zip</button>
+ <button id="dl" disabled>Скачать gazik-diagnost-1.14.0.zip</button>
  <span class="state" id="dlState">Подключаю скачивание…</span>
 </div>
-<p class="note" style="margin-top:10px">Версия 1.13.1, 467 КБ. Распаковать в «Документы\autodiag» и запустить SETUP.bat. Проверено на эмуляторе и на машинах: BMW E87, Hyundai Santa Fe 2.0 CRDi (Сканматик SM2 PRO по Bluetooth).</p>
+<p class="note" style="margin-top:10px">Версия 1.14.0, 5,2 МБ (с базами сигналов). Распаковать в «Документы\gazik-diagnost» и запустить SETUP.bat. Проверено на эмуляторе и на машинах: BMW E87, Hyundai Santa Fe 2.0 CRDi (Сканматик SM2 PRO по Bluetooth).</p>
 <nav class="nav" aria-label="Разделы">
  <a href="#install">Поставить</a><a href="#first">Первое подключение</a><a href="#say">Что сказать мне</a>
  <a href="#adapters">Адаптеры</a><a href="#can">Умеет</a><a href="#new">Что нового</a></nav>
@@ -154,7 +154,7 @@ code{font-family:Consolas,"Courier New",monospace;font-size:15px;background:var(
 <section class="band" id="install"><div class="wrap">
 <h2>Поставить на ноутбук</h2>
 <ol>
- <li>Скачай архив и распакуй в папку <code>Документы\autodiag</code> (старую папку можно заменить - записи и выученные процедуры лежат в <code>logs</code> и <code>brands\*\learned</code>, их не трогай).</li>
+ <li>Скачай архив и распакуй в папку <code>Документы\gazik-diagnost</code> (старую папку можно заменить - записи и выученные процедуры лежат в <code>logs</code> и <code>brands\*\learned</code>, их не трогай).</li>
  <li>Запусти <code>SETUP.bat</code>: он ставит Python нужной разрядности, мост, проверку тестами и ярлык на рабочем столе.</li>
  <li>Полностью перезапусти Claude: значок у часов → «Выход», открыть заново. После этого обновления моста подхватываются сами.</li>
  <li>Ноутбук не усыплять и держать в интернете (можно раздать с телефона).</li>
@@ -195,6 +195,13 @@ code{font-family:Consolas,"Courier New",monospace;font-size:15px;background:var(
 </div></section>
 
 <section class="band" id="new"><div class="wrap">
+<h2>Что нового в 1.14</h2>
+<ul>
+ <li>Новое имя - Газик Диагност. После обновления один раз запусти SETUP: он переименует мост в Claude и ярлык.</li>
+ <li>Базы сигналов: открытая OBDb - 400+ моделей, 170 тыс. параметров (пробег, шины, коробка, АКБ, климат...): мост сам знает, что спросить у блоков конкретной модели; opendbc - расшифровка кадров шины.</li>
+ <li>Опыт: мост помнит каждую машину (чем подключались, что поддерживают блоки, выводы) и с каждым подключением работает быстрее; выводы по маркам и моторам.</li>
+ <li>Общая база опыта: кто согласился, делится обезличенным опытом - база растёт от всех и приходит с обновлениями.</li>
+</ul>
 <h2>Что нового в 1.13</h2>
 <ul>
  <li>1.13.1 - мост для других ИИ: LM Studio (локальная модель на ноутбуке - setup\LMSTUDIO.bat), Cursor, Gemini CLI и любой клиент MCP. Модель читает AGENTS.md или вызывает guide и сама понимает, что делать. Профили выбираешь ты: lite для локальных моделей (15 главных инструментов, только чтение), read, full. Толковый README на русском и английском.</li>
@@ -206,7 +213,7 @@ code{font-family:Consolas,"Courier New",monospace;font-size:15px;background:var(
 </div></section>
 </main>
 
-<footer class="band" style="border-top:2px solid var(--ink)"><div class="wrap note">Автодиаг: мост для Claude на ноутбуке мастера. Машину меняет только то, что мастер подтвердил.</div></footer>
+<footer class="band" style="border-top:2px solid var(--ink)"><div class="wrap note">Газик Диагност: мост для Claude на ноутбуке мастера. Машину меняет только то, что мастер подтвердил.</div></footer>
 
 <script>
 {
@@ -273,8 +280,8 @@ document.getElementById("pinsN").innerHTML = pins(38, 66, 92, 13.2, 4.2);
 
 /* скачивание: архив - вложение страницы, сохраняем через возможность downloads */
 const btn = document.getElementById("dl"), st = document.getElementById("dlState");
-const FILE = "autodiag-1.13.1.zip";
-const ZIP_URL = "/_blob/9bffd85e66db5db6eb6168475432dbd9";             /* архив хранится как вложение страницы */
+const FILE = "gazik-diagnost-1.14.0.zip";
+const ZIP_URL = "/_blob/f0e1e7ff249719ffd3df298dbe0a1c06";             /* архив хранится как вложение страницы */
 let dl = null;
 const setState = t => { st.textContent = t; };
 const noDl = () => { btn.hidden = true; setState("Скачать из этого окна нельзя: открой страницу на claude.ai или напиши мне «пришли архив» - пришлю в чат."); };

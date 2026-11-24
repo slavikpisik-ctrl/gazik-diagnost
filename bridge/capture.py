@@ -27,7 +27,7 @@ class CaptureWriter:
         self.count = 0
         path.parent.mkdir(parents=True, exist_ok=True)
         self._fh = path.open("w", encoding="utf-8")
-        self._fh.write("# autodiag capture v1\n")
+        self._fh.write("# gazik capture v1\n")
         for key, value in meta.items():
             self._fh.write(f"# {key}: {value}\n")
 
