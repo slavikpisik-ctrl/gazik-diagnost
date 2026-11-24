@@ -1,0 +1,140 @@
+"""Умный мост: следующий шаг диагностики.
+
+Мост помнит, что уже сделано на этой машине в этой сессии (журнал: разбор diagnose и выводы
+тестов), держит гипотезы с баллами и после каждого теста пересчитывает их: тест подтвердил
+причину - баллы вверх, снял - вниз. Следующим предлагается ОДИН шаг: самый дешёвый тест,
+который лучше всех разделяет главные гипотезы, с фразой для человека. Тестов не осталось -
+ручная проверка из плана самой вероятной причины.
+"""
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple
+
+# тест -> (минут, что сказать человеку, какие причины он проверяет)
+TESTS: Dict[str, Tuple[int, str, Tuple[str, ...]]] = {
+    "mixture_test": (2, "мотор прогрет: 15 с холостой, потом плавно 2500 и держать 15 с",
+                     ("vacuum_leak", "fuel_delivery", "maf_under", "rich", "fuel_system", "idle", "misfire_random")),
+    "misfire_test": (2, "мотор прогрет: 15 с холостой, потом ровно 2500 и держать 15 с",
+                     ("misfire_cyl", "misfire_random", "ckp_cmp")),
+    "o2_test": (1, "мотор прогрет: держать 2500, три раза бросить газ до холостого",
+                ("o2_sensor", "o2_rear", "catalyst")),
+    "battery_test": (2, "зажигание выключено 1 мин, потом завести по команде и включить фары/печку",
+                     ("battery", "charging")),
+    "warmup_test": (15, "холодный мотор: завести и оставить на холостом, не газовать (фоном до 40 мин)",
+                    ("thermostat", "overheat")),
+}
+
+# (тест, вывод теста) -> изменение баллов причин
+EFFECT: Dict[Tuple[str, str], Dict[str, int]] = {
+    ("mixture_test", "vacuum_leak"): {"vacuum_leak": 5, "fuel_delivery": -2, "maf_under": -1},
+    ("mixture_test", "fuel_delivery"): {"fuel_delivery": 4, "maf_under": 3, "vacuum_leak": -2},
+    ("mixture_test", "rich"): {"rich": 5, "vacuum_leak": -3, "fuel_delivery": -3},
+    ("mixture_test", "ok"): {"vacuum_leak": -4, "fuel_delivery": -4, "rich": -4, "fuel_system": -3, "maf_under": -2},
+    ("mixture_test", "o2_sensor"): {"o2_sensor": 4},
+    ("misfire_test", "one"): {"misfire_cyl": 5, "misfire_random": -3},
+    ("misfire_test", "pair_coil"): {"misfire_cyl": 4, "misfire_random": -2},
+    ("misfire_test", "adjacent"): {"misfire_cyl": 4, "misfire_random": -2},
+    ("misfire_test", "two"): {"misfire_cyl": 4},
+    ("misfire_test", "random"): {"misfire_random": 4, "vacuum_leak": 1, "fuel_delivery": 1, "misfire_cyl": -2},
+    ("misfire_test", "none"): {"misfire_cyl": -3, "misfire_random": -3},
+    ("misfire_test", "history"): {"misfire_cyl": 1},
+    ("o2_test", "o2_dead"): {"o2_sensor": 5}, ("o2_test", "o2_lazy"): {"o2_sensor": 4},
+    ("o2_test", "wb_slow"): {"o2_sensor": 4}, ("o2_test", "o2_ok"): {"o2_sensor": -4},
+    ("o2_test", "cat_weak"): {"catalyst": 5}, ("o2_test", "rear_dead"): {"o2_rear": 5},
+    ("o2_test", "rear_lazy"): {"o2_rear": 3}, ("o2_test", "rear_ok"): {"o2_rear": -3, "catalyst": -2},
+    ("battery_test", "battery_low"): {"battery": 5}, ("battery_test", "battery_weak"): {"battery": 4},
+    ("battery_test", "charging"): {"charging": 5}, ("battery_test", "overcharge"): {"charging": 5},
+    ("battery_test", "ok"): {"battery": -4, "charging": -4},
+    ("warmup_test", "thermostat_open"): {"thermostat": 5}, ("warmup_test", "thermostat_early"): {"thermostat": 3},
+    ("warmup_test", "thermostat_low"): {"thermostat": 4}, ("warmup_test", "thermostat_ok"): {"thermostat": -4},
+    ("warmup_test", "overheat"): {"overheat": 5},
+}
+
+
+@dataclass
+class State:
+    symptoms: str = ""
+    causes: Dict[str, int] = field(default_factory=dict)        # из последнего diagnose
+    done: List[Tuple[str, List[str]]] = field(default_factory=list)   # (тест, выводы)
+    diagnosed: bool = False
+
+
+def read_journal(path: Optional[Path]) -> State:
+    st = State()
+    if path is None or not path.is_file():
+        return st
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        kind = e.get("kind", "")
+        if kind == "diagnose":
+            st.diagnosed = True
+            st.symptoms = e.get("symptoms", "") or st.symptoms
+            st.causes = {k: int(v) for k, v in e.get("causes", [])}
+        elif kind in TESTS:
+            verdicts = list(e.get("verdicts") or ([e["verdict"]] if e.get("verdict") else []))
+            st.done.append((kind, verdicts))
+    return st
+
+
+def scores(st: State) -> Dict[str, int]:
+    sc = dict(st.causes)
+    for test, verdicts in st.done:
+        for v in verdicts:
+            for cause, d in EFFECT.get((test, v), {}).items():
+                sc[cause] = sc.get(cause, 0) + d
+    return sc
+
+
+def pick(st: State, can_obd: bool = True) -> Tuple[Optional[str], List[Tuple[str, int]]]:
+    sc = scores(st)
+    top = [(k, v) for k, v in sorted(sc.items(), key=lambda kv: -kv[1]) if v > 0][:3]
+    done = {t for t, _ in st.done}
+    if not can_obd:
+        return None, top
+    best, best_val = None, 0.0
+    for test, (cost, _say, covers) in TESTS.items():
+        if test in done:
+            continue
+        val = sum(v for k, v in top if k in covers)
+        if val <= 0:
+            continue
+        rank = val / (1 + cost / 5)
+        if rank > best_val:
+            best, best_val = test, rank
+    return best, top
+
+
+def render(st: State, names: Dict[str, str], plans: Dict[str, List[str]], can_obd: bool = True,
+           notes: Optional[List[str]] = None) -> str:
+    if not st.diagnosed:
+        return ("СЛЕДУЮЩИЙ ШАГ: diagnose(symptoms='<жалоба своими словами>') - коды, живые данные и "
+                "разбор; после него next_step скажет, какой тест дальше.")
+    test, top = pick(st, can_obd)
+    lines = []
+    if top:
+        lines.append("Главные причины сейчас: " + "; ".join(f"{names.get(k, k)} ({v})" for k, v in top))
+    if st.done:
+        lines.append("Уже сделано: " + "; ".join(f"{t}: {', '.join(v) or 'без вывода'}" for t, v in st.done))
+    if notes:
+        lines.append("Опыт прошлых машин: " + " | ".join(notes[:3]))
+    if test:
+        cost, say, covers = TESTS[test]
+        sep = [names.get(k, k) for k, _ in top if k in covers]
+        lines.append(f"СЛЕДУЮЩИЙ ШАГ: {test}() (~{cost} мин). Скажи человеку: «{say}», потом вызывай.")
+        lines.append("Зачем: проверит " + " / ".join(sep) + ".")
+    elif top:
+        key = top[0][0]
+        steps = plans.get(key, [])
+        lines.append(f"СЛЕДУЮЩИЙ ШАГ: тестов через мост для этого больше нет - проверка руками: "
+                     f"{names.get(key, key)}." + (" План: " + " → ".join(steps[:4]) if steps else ""))
+        lines.append("Когда найдёшь - case_note(что нашли и что помогло): мост запомнит на будущее.")
+    else:
+        lines.append("СЛЕДУЮЩИЙ ШАГ: явных причин нет - уточни жалобу (когда проявляется: холодный/горячий, "
+                     "ХХ/нагрузка) и снова diagnose, или запись поездки live_record(seconds=600).")
+    return "\n".join(lines)

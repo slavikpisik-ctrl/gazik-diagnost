@@ -14,11 +14,11 @@ from typing import List
 CAR_CHANGING = ("clear_dtcs", "uds_change", "can_send", "procedure_run")
 LITE = ("guide", "adapters", "connect", "disconnect", "status", "full_check", "job_status",
         "read_dtcs", "obd_live", "live_record", "diagnose", "mixture_test", "misfire_test",
-        "battery_test", "report", "signals_find", "signals_read", "case_note", "garage")
+        "battery_test", "report", "signals_find", "signals_read", "case_note", "garage", "next_step")
 PROFILES = {
     "full": "все инструменты; то, что меняет машину, - только после «да» человека",
     "read": "только чтение: стирание ошибок, запись в блоки, свои кадры и процедуры убраны",
-    "lite": "для локальных моделей: только чтение, 19 главных инструментов, короткие описания",
+    "lite": "для локальных моделей: только чтение, 20 главных инструментов, короткие описания",
 }
 
 

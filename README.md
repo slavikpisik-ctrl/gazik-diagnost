@@ -37,6 +37,8 @@ The user interface and the AI's answers are in Russian.
   named and scaled parameters, and one-command procedures.
 - **Signal databases:** the open OBDb database (400+ models, 170k parameters: odometer, tyres, gearbox,
   battery, climate...), so the bridge knows what to ask each module of a given model; opendbc for bus frames.
+- **Smart next step:** after each analysis and test the bridge re-scores the causes and says what to do
+  next: the cheapest test that best separates the leading causes.
 - **Experience:** the bridge remembers every car (how it connected, what modules support, conclusions)
   and gets faster with each connection; shared conclusions per make and engine.
 - **Shared experience base:** users who opt in share anonymised experience, so the base grows from all
@@ -77,7 +79,7 @@ The bridge is a standard MCP server and works with any MCP-capable client:
 
 The model reads [AGENTS.md](AGENTS.md), or calls the `guide` tool, and knows what to do next.
 The human picks the profile:
-- `lite`: for local models; 19 core tools, read-only, short descriptions;
+- `lite`: for local models; 20 core tools, read-only, short descriptions;
 - `read`: all read-only tools;
 - `full`: everything; changes only after the human says yes.
 

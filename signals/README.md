@@ -18,6 +18,9 @@
 - Лицензия: MIT, текст - `opendbc/LICENSE` (Copyright (c) Comma.ai, Inc.).
 - Что внутри: DBC - что лежит в кадрах, которыми блоки обмениваются по шине CAN.
 
+Папка `opendbc/legacy/` - из форка https://github.com/BYDcar/opendbc-byd (MIT, см. `opendbc/legacy/LICENSE`
+и `SOURCE.txt`): DBC BYD Tang PHEV 2015 и старые собранные DBC opendbc (hyundai_kia_generic и др.).
+
 ## Обновить
 `python setup/update_signals.py` - скачает свежие версии (нужны git и интернет). Новые модели
 OBDb - имена репозиториев по строке в `obdb/WANTED.txt`.

@@ -1,0 +1,1 @@
+https://github.com/BYDcar/opendbc-byd commit caba3753066caa8dedad680d2709ac5c57afdefb (форк commaai/opendbc, MIT): byd_tang_phev_2015.dbc и старые собранные *_generated.dbc

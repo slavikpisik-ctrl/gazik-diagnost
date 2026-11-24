@@ -39,7 +39,8 @@
       "mcp__gazik__signals_find",
       "mcp__gazik__signals_read",
       "mcp__gazik__case_note",
-      "mcp__gazik__garage"
+      "mcp__gazik__garage",
+      "mcp__gazik__next_step"
     ],
     "ask": [
       "mcp__gazik__procedure_run",

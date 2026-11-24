@@ -1622,7 +1622,10 @@ def diagnose(symptoms: str = "", stage: str = "idle", compare_with: str = "") ->
     saved = snap.save(folder)
     before = other if other is not None and other.stage == snap.stage else None
     report = dg.analyze(snap, other if before is None else None)
-    return dg.render(snap, report, before) + f"\nСнимок сохранён: {saved.stem}\n" + _volts(t)
+    session.write_journal({"t": time.time(), "kind": "diagnose", "symptoms": symptoms, "stage": snap.stage,
+                           "causes": [[k, pts] for k, pts, _ in report.causes]})
+    return (dg.render(snap, report, before) + f"\nСнимок сохранён: {saved.stem}\n" + _volts(t)
+            + "\nДальше: next_step() - мост сам скажет, какой тест следующий.")
 
 
 # ============================ блоки конкретной марки ==============================
@@ -2435,6 +2438,40 @@ def signals_read(make: str, model: str = "", year: int = 0, query: str = "", lim
         lines.append("Что не поддержано - запомнено для этого VIN.")
     session.write_journal({"t": time.time(), "kind": "signals_read", "repos": used, "ok": good, "asked": len(support)})
     return "\n".join(lines)
+
+
+@server.tool(annotations=READ)
+@_safe(lock=False)
+def next_step(symptoms: str = "") -> str:
+    """УМНЫЙ МОСТ: что делать дальше. Мост помнит, что уже сделано на этой машине (разбор diagnose,
+    выводы тестов), пересчитывает главные причины и предлагает ОДИН следующий шаг - самый дешёвый
+    тест, который лучше всех отделяет главные причины, с фразой для человека; тестов не осталось -
+    ручная проверка из плана. Плюс выводы прошлых машин этой марки. Вызывай после каждого теста.
+    symptoms - жалоба, если diagnose ещё не было. Машину не трогает."""
+    from . import brain, experience
+    from . import diagnose as dg
+    t = session.transport
+    st = brain.read_journal(session.journal_path)
+    if symptoms.strip() and not st.symptoms:
+        st.symptoms = symptoms.strip()
+    names = {k: v[0] for k, v in dg.CAUSES.items()}
+    plans = {k: [c[1] for c in sorted(v[1], key=lambda c: c[0])] for k, v in dg.CAUSES.items()}
+    can_obd = t is not None and not _tp20(t) and not _kline(t)
+    notes = []
+    brand = ""
+    if session.vin:
+        brand = experience.load(session.home, session.vin).get("brand", "")
+    if brand:
+        words = [w for w in (st.symptoms or "").split() if len(w) > 3]
+        for w in words[:3] or [""]:
+            notes += [n["text"] for n in experience.brand_notes(session.home, brand, w, 3) if n["text"] not in notes]
+    if t is None:
+        return "Адаптер не подключён: connect(), потом full_check(symptoms) или diagnose(symptoms)."
+    if not can_obd:
+        base = ("На этом протоколе (K-line / TP2.0) тесты моста по общему OBD не работают: блоки адресом - "
+                "read_dtcs / uds_read / live_record, параметры из базы - signals_find.")
+        return base + ("\nОпыт прошлых машин: " + " | ".join(notes[:3]) if notes else "")
+    return brain.render(st, names, plans, can_obd, notes)
 
 
 @server.tool(annotations=LOCAL_WRITE)
