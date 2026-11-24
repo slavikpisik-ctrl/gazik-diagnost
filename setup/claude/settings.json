@@ -1,0 +1,48 @@
+{
+  "enabledMcpjsonServers": [
+    "autodiag"
+  ],
+  "permissions": {
+    "allow": [
+      "mcp__autodiag__adapters",
+      "mcp__autodiag__connect",
+      "mcp__autodiag__disconnect",
+      "mcp__autodiag__status",
+      "mcp__autodiag__obd_scan",
+      "mcp__autodiag__obd_live",
+      "mcp__autodiag__full_check",
+      "mcp__autodiag__report",
+      "mcp__autodiag__live_record",
+      "mcp__autodiag__mixture_test",
+      "mcp__autodiag__battery_test",
+      "mcp__autodiag__warmup_test",
+      "mcp__autodiag__o2_test",
+      "mcp__autodiag__job_status",
+      "mcp__autodiag__first_contact",
+      "mcp__autodiag__can_listen",
+      "mcp__autodiag__scan_modules",
+      "mcp__autodiag__read_dtcs",
+      "mcp__autodiag__uds_read",
+      "mcp__autodiag__capture_start",
+      "mcp__autodiag__capture_stop",
+      "mcp__autodiag__capture_list",
+      "mcp__autodiag__capture_decode",
+      "mcp__autodiag__journal_tail",
+      "mcp__autodiag__procedure_list",
+      "mcp__autodiag__procedure_check",
+      "mcp__autodiag__procedure_draft",
+      "mcp__autodiag__diagnose",
+      "mcp__autodiag__guide",
+      "mcp__autodiag__misfire_test",
+      "mcp__autodiag__capture_learn",
+      "mcp__autodiag__learn_label"
+    ],
+    "ask": [
+      "mcp__autodiag__procedure_run",
+      "mcp__autodiag__clear_dtcs",
+      "mcp__autodiag__uds_change",
+      "mcp__autodiag__can_send",
+      "mcp__autodiag__find_modules"
+    ]
+  }
+}

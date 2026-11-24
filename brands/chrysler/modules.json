@@ -1,0 +1,123 @@
+{
+ "brand": "chrysler",
+ "title": "Jeep / Dodge / Chrysler / RAM (FCA, Stellantis)",
+ "pad": "0x00",
+ "source": "openpilot / opendbc (comma.ai, MIT), opendbc/car/chrysler: values.py (CHRYSLER_RX_OFFSET = -0x280, запрос 22 F132) и fingerprints.py (адреса блоков). Кузовные блоки на 11 битах отвечают адресом НИЖЕ запроса на 0x280 (742 -> 4C2). Двигатель и коробка - обычные 7E0/7E8, 7E1/7E9. На новых (RAM DT, Wrangler JL и т.п.) - 29-битные 18DAxxF1.",
+ "ident": [
+  "22F132"
+ ],
+ "modules": [
+  {
+   "key": "engine",
+   "name": "Двигатель (PCM)",
+   "tx": "0x7E0",
+   "rx": "0x7E8",
+   "core": true
+  },
+  {
+   "key": "gearbox",
+   "name": "Коробка передач (TCM)",
+   "tx": "0x7E1",
+   "rx": "0x7E9",
+   "core": true
+  },
+  {
+   "key": "abs",
+   "name": "ABS / ESC",
+   "tx": "0x747",
+   "rx": "0x4C7",
+   "core": true
+  },
+  {
+   "key": "airbag",
+   "name": "Подушки безопасности (ORC)",
+   "tx": "0x744",
+   "rx": "0x4C4",
+   "core": true
+  },
+  {
+   "key": "cluster",
+   "name": "Приборная панель (IPC)",
+   "tx": "0x742",
+   "rx": "0x4C2",
+   "core": true
+  },
+  {
+   "key": "eps",
+   "name": "Усилитель руля (ЭУР)",
+   "tx": "0x75A",
+   "rx": "0x4DA",
+   "core": true
+  },
+  {
+   "key": "eps_alt",
+   "name": "Усилитель руля, второй адрес",
+   "tx": "0x761",
+   "rx": "0x4E1",
+   "core": false
+  },
+  {
+   "key": "radar",
+   "name": "Радар адаптивного круиза",
+   "tx": "0x753",
+   "rx": "0x4D3",
+   "core": false
+  },
+  {
+   "key": "hybrid",
+   "name": "Гибридная система (Pacifica Hybrid)",
+   "tx": "0x7E2",
+   "rx": "0x7EA",
+   "core": false
+  },
+  {
+   "key": "abs_hybrid",
+   "name": "ABS на гибриде",
+   "tx": "0x7E4",
+   "rx": "0x7EC",
+   "core": false
+  },
+  {
+   "key": "engine29",
+   "name": "Двигатель (29 бит, новые модели)",
+   "tx": "0x18DA10F1",
+   "rx": "0x18DAF110",
+   "core": false
+  },
+  {
+   "key": "gearbox29",
+   "name": "Коробка (29 бит)",
+   "tx": "0x18DA18F1",
+   "rx": "0x18DAF118",
+   "core": false
+  },
+  {
+   "key": "abs29",
+   "name": "ABS / ESC (29 бит)",
+   "tx": "0x18DA28F1",
+   "rx": "0x18DAF128",
+   "core": false
+  },
+  {
+   "key": "eps29",
+   "name": "ЭУР (29 бит)",
+   "tx": "0x18DA30F1",
+   "rx": "0x18DAF130",
+   "core": false
+  },
+  {
+   "key": "cluster29",
+   "name": "Приборная панель (29 бит)",
+   "tx": "0x18DA60F1",
+   "rx": "0x18DAF160",
+   "core": false
+  },
+  {
+   "key": "airbag29",
+   "name": "Подушки ORC (29 бит)",
+   "tx": "0x18DAC0F1",
+   "rx": "0x18DAF1C0",
+   "core": false
+  }
+ ]
+}

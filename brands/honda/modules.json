@@ -1,0 +1,57 @@
+{
+ "brand": "honda",
+ "title": "Honda / Acura",
+ "pad": "0x00",
+ "source": "openpilot / opendbc (comma.ai, MIT), Honda fingerprints: PGM-FI 0x18DA10F1, VSA 0x18DA28F1, EPS 0x18DA30F1, SRS 0x18DA53F1, приборка 0x18DA60F1, шлюз 0x18DAEFF1 (29-битные адреса, ответ 0x18DAF1xx). Подтверждено также в opendbc PR #3812 и mvl-boston/opendbc PR #797.",
+ "modules": [
+  {
+   "key": "engine",
+   "name": "Двигатель (PGM-FI)",
+   "tx": "0x18DA10F1",
+   "rx": "0x18DAF110",
+   "core": true
+  },
+  {
+   "key": "abs",
+   "name": "ABS / VSA",
+   "tx": "0x18DA28F1",
+   "rx": "0x18DAF128",
+   "core": true
+  },
+  {
+   "key": "eps",
+   "name": "Усилитель руля (ЭУР)",
+   "tx": "0x18DA30F1",
+   "rx": "0x18DAF130",
+   "core": true
+  },
+  {
+   "key": "airbag",
+   "name": "Подушки безопасности (SRS)",
+   "tx": "0x18DA53F1",
+   "rx": "0x18DAF153",
+   "core": true
+  },
+  {
+   "key": "cluster",
+   "name": "Приборная панель (meter)",
+   "tx": "0x18DA60F1",
+   "rx": "0x18DAF160",
+   "core": true
+  },
+  {
+   "key": "gateway",
+   "name": "Шлюз (gateway)",
+   "tx": "0x18DAEFF1",
+   "rx": "0x18DAF1EF",
+   "core": false
+  },
+  {
+   "key": "engine_obd",
+   "name": "Двигатель, стандартный адрес OBD",
+   "tx": "0x7E0",
+   "rx": "0x7E8",
+   "core": false
+  }
+ ]
+}

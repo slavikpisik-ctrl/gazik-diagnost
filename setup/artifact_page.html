@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Автодиаг</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@600;700&family=Barlow:wght@400;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: мастерская, по делу, без глянца - как лист из сервисной книги.
+   IDEA: страница - лист схемы электрооборудования: провода по цветам, разъём OBD с номерами контактов.
+   PICTURE: цепочка «машина - адаптер - ноутбук - ИИ - мастер», провода CAN, +12 В, масса, USB.
+   COLOUR and TYPE: белый лист и чёрная тушь; цвета проводов - оранжевый CAN-H, зелёный CAN-L, красный +12 В, коричневая масса. Barlow Semi Condensed + Barlow.
+   LAYOUT: схема на всю ширину под заголовком, кнопка скачивания сразу под ней, дальше разделы столбцом. */
+:root{color-scheme:light dark;
+--bg:light-dark(#ffffff,#111417);--ink:light-dark(#15181b,#e8ebee);--muted:light-dark(#5b626a,#a2a9b1);
+--line:light-dark(#e2e5e8,#272c32);--panel:light-dark(#f4f5f6,#181c21);
+--canh:#f07800;--canl:#1d9a53;--plus:#d52a1f;--gnd:light-dark(#7b4a22,#b27c4b);--cable:light-dark(#15181b,#dfe3e7)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16.5px/1.55 Barlow,"Segoe UI",Roboto,Arial,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Barlow Semi Condensed",Barlow,Arial,sans-serif;line-height:1.05;text-wrap:balance;margin:0}
+h1{font-size:clamp(38px,6vw,52px)}h2{font-size:30px;margin-bottom:14px}h3{font-size:20px;margin:18px 0 6px}
+p{margin:0 0 10px;max-width:68ch}
+a{color:inherit}
+.band{padding:clamp(24px,4vw,56px) max(5vw,16px)}
+.wrap{max-width:1180px;margin:0 auto}
+.hero{border-bottom:2px solid var(--ink)}
+.lead{font-size:18px;color:var(--muted);margin-top:10px;max-width:62ch}
+.fig{margin:22px 0 8px}
+.fig svg{width:100%;height:auto;display:block}
+.wide{display:block}.narrow{display:none}
+@media(max-width:640px){.wide{display:none}.narrow{display:block}}
+svg text{font-family:Barlow,Arial,sans-serif;fill:var(--ink)}
+svg .t{font-family:"Barlow Semi Condensed",Barlow,Arial,sans-serif;font-weight:700}
+svg .m{fill:var(--muted)}
+.get{display:flex;flex-wrap:wrap;gap:14px 22px;align-items:center;margin-top:14px}
+button{font:600 17px Barlow,Arial,sans-serif;min-height:48px;padding:10px 22px;border-radius:10px;border:2px solid var(--ink);
+background:var(--ink);color:var(--bg);cursor:pointer}
+button:focus-visible{outline:3px solid var(--canh);outline-offset:3px}
+button[disabled]{opacity:.55;cursor:default}
+button.small{min-height:44px;padding:6px 14px;font-size:15px;background:transparent;color:var(--ink);border-width:1.5px}
+.state{color:var(--muted);font-size:15px}
+.nav{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:16px;margin-top:22px}
+.nav a{text-decoration:none;border-bottom:2px solid var(--canh);padding-bottom:1px}
+section+section{border-top:1px solid var(--line)}
+ol,ul{margin:0;padding-left:22px}li{margin:6px 0;max-width:70ch}
+.say{display:grid;gap:10px;grid-template-columns:repeat(auto-fill,minmax(min(100%,330px),1fr))}
+.card{background:var(--panel);border-radius:12px;padding:14px 16px;display:flex;flex-direction:column;gap:10px;justify-content:space-between}
+.card q{font-size:17px;font-weight:600;quotes:"«" "»"}
+.card span{color:var(--muted);font-size:15px}
+table{border-collapse:collapse;width:100%;font-size:15.5px}
+th,td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-weight:600;color:var(--muted);font-size:14px}
+.yes{color:var(--canl);font-weight:600;white-space:nowrap}.no{color:var(--plus);font-weight:600;white-space:nowrap}
+.cols{display:grid;gap:8px 36px;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr))}
+.brands{display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 4px;padding:0;list-style:none}
+.brands li{margin:0;padding:4px 10px;border:1.5px solid var(--line);border-radius:999px;font-size:15px}
+.note{font-size:14px;color:var(--muted)}
+code{font-family:Consolas,"Courier New",monospace;font-size:15px;background:var(--panel);padding:1px 5px;border-radius:5px;overflow-wrap:anywhere}
+.wire{stroke-linecap:round;fill:none}
+@media(prefers-reduced-motion:no-preference){.pulse{stroke-dasharray:6 10;animation:run 1.4s linear infinite}}
+@keyframes run{to{stroke-dashoffset:-32}}
+@media(max-width:600px){table{font-size:14px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:7.2em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:6.8em;margin-inline-start:-7.2em;white-space:normal;color:var(--muted)}.stack td:empty{display:none}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+<header class="band hero"><div class="wrap">
+<h1>Автодиаг</h1>
+<p class="lead">ИИ-автодиагност: я сам говорю с машиной через адаптер в разъёме OBD — от общего OBD и блоков марки до сырых кадров CAN. Ты у машины, ноутбук рядом, я в чате.</p>
+
+<div class="fig wide" aria-label="Схема: машина, адаптер, ноутбук с мостом, ИИ, мастер">
+<svg viewBox="0 0 1000 280" role="img">
+ <path d="M40 92H210L196 182H54Z" fill="var(--panel)" stroke="var(--ink)" stroke-width="3" stroke-linejoin="round"/>
+ <g id="pinsW"></g>
+ <path class="wire" d="M188.5 160 C230 172 236 92 300 94" stroke="var(--plus)" stroke-width="5"/>
+ <path class="wire" d="M136 124 C150 70 250 70 300 106" stroke="var(--gnd)" stroke-width="5"/>
+ <path class="wire" d="M153.5 124 C196 130 214 112 240 116 S280 128 300 122" stroke="var(--canh)" stroke-width="5"/>
+ <path class="wire" d="M153.5 160 C196 156 214 128 240 128 S280 114 300 134" stroke="var(--canl)" stroke-width="5"/>
+ <text x="230" y="66" font-size="15" class="m">масса</text>
+ <text x="246" y="176" font-size="15" class="m">+12 В</text>
+ <text x="40" y="206" font-size="14" class="m">6 CAN-H · 14 CAN-L · 16 +12 В · 4/5 масса</text>
+ <rect x="300" y="78" width="140" height="90" rx="14" fill="var(--ink)"/>
+ <text x="370" y="122" font-size="28" class="t" text-anchor="middle" style="fill:var(--bg)">J2534</text>
+ <text x="370" y="148" font-size="14" text-anchor="middle" style="fill:var(--bg)">или ELM327</text>
+ <path class="wire" d="M440 123 C480 123 500 132 545 132" stroke="var(--cable)" stroke-width="6"/>
+ <text x="474" y="114" font-size="15" class="m">USB</text>
+ <rect x="545" y="70" width="150" height="100" rx="8" fill="var(--panel)" stroke="var(--ink)" stroke-width="3"/>
+ <path d="M528 170H712L702 186H538Z" fill="var(--ink)"/>
+ <text x="620" y="114" font-size="22" class="t" text-anchor="middle">мост</text>
+ <text x="620" y="138" font-size="13" text-anchor="middle" class="m">Windows · Claude</text>
+ <path class="wire pulse" d="M712 122H778" stroke="var(--canh)" stroke-width="4"/>
+ <text x="745" y="108" font-size="15" class="m" text-anchor="middle">интернет</text>
+ <circle cx="826" cy="122" r="46" fill="var(--canh)"/>
+ <text x="826" y="132" font-size="30" class="t" text-anchor="middle" style="fill:#fff">ИИ</text>
+ <path class="wire" d="M872 122H912" stroke="var(--cable)" stroke-width="4"/>
+ <text x="892" y="108" font-size="15" class="m" text-anchor="middle">чат</text>
+ <rect x="912" y="74" width="56" height="98" rx="10" fill="none" stroke="var(--ink)" stroke-width="3"/>
+ <rect x="921" y="86" width="38" height="66" rx="3" fill="var(--panel)"/>
+ <circle cx="940" cy="162" r="3.5" fill="var(--ink)"/>
+ <g font-size="17" class="t" text-anchor="middle">
+  <text x="125" y="240">Машина</text><text x="370" y="240">Адаптер</text><text x="620" y="240">Ноутбук</text>
+  <text x="826" y="240">ИИ (Claude)</text><text x="940" y="240">Мастер</text></g>
+ <g font-size="14" class="m" text-anchor="middle">
+  <text x="125" y="262">разъём OBD-II</text><text x="370" y="262">в OBD и USB</text><text x="620" y="262">мост Автодиага</text>
+  <text x="826" y="262">думает и ведёт</text><text x="940" y="262">руки у машины</text></g>
+</svg></div>
+
+<div class="fig narrow" aria-label="Схема: машина, адаптер, ноутбук с мостом, ИИ, мастер">
+<svg viewBox="0 0 360 400" role="img">
+ <path d="M18 46H150L140 112H28Z" fill="var(--panel)" stroke="var(--ink)" stroke-width="2.5" stroke-linejoin="round"/>
+ <g id="pinsN"></g>
+ <path class="wire" d="M130.4 92 C170 100 176 54 206 56" stroke="var(--plus)" stroke-width="4"/>
+ <path class="wire" d="M90.8 66 C104 30 180 34 206 66" stroke="var(--gnd)" stroke-width="4"/>
+ <path class="wire" d="M104 66 C140 70 160 78 180 76 S200 84 206 84" stroke="var(--canh)" stroke-width="4"/>
+ <path class="wire" d="M104 92 C140 92 160 74 180 84 S200 76 206 96" stroke="var(--canl)" stroke-width="4"/>
+ <rect x="206" y="40" width="132" height="78" rx="12" fill="var(--ink)"/>
+ <text x="272" y="78" font-size="24" class="t" text-anchor="middle" style="fill:var(--bg)">J2534</text>
+ <text x="272" y="100" font-size="12" text-anchor="middle" style="fill:var(--bg)">или ELM327</text>
+ <text x="84" y="136" font-size="15" class="t" text-anchor="middle">Машина · OBD-II</text>
+ <text x="252" y="138" font-size="15" class="t" text-anchor="middle">Адаптер</text>
+ <path class="wire" d="M304 118V172" stroke="var(--cable)" stroke-width="5"/>
+ <text x="312" y="150" font-size="13" class="m">USB</text>
+ <rect x="220" y="172" width="104" height="62" rx="6" fill="var(--panel)" stroke="var(--ink)" stroke-width="2.5"/>
+ <path d="M206 234H338L330 246H214Z" fill="var(--ink)"/>
+ <text x="272" y="210" font-size="18" class="t" text-anchor="middle">мост</text>
+ <text x="272" y="268" font-size="15" class="t" text-anchor="middle">Ноутбук</text>
+ <path class="wire pulse" d="M206 204H128" stroke="var(--canh)" stroke-width="3.5"/>
+ <text x="167" y="194" font-size="13" class="m" text-anchor="middle">интернет</text>
+ <circle cx="86" cy="204" r="40" fill="var(--canh)"/>
+ <text x="86" y="213" font-size="24" class="t" text-anchor="middle" style="fill:#fff">ИИ</text>
+ <text x="86" y="268" font-size="15" class="t" text-anchor="middle">ИИ (Claude)</text>
+ <path class="wire" d="M86 278V312" stroke="var(--cable)" stroke-width="3.5"/>
+ <text x="96" y="300" font-size="13" class="m">чат</text>
+ <rect x="62" y="312" width="48" height="82" rx="9" fill="none" stroke="var(--ink)" stroke-width="2.5"/>
+ <rect x="69" y="322" width="34" height="56" rx="3" fill="var(--panel)"/>
+ <text x="126" y="348" font-size="15" class="t">Мастер</text>
+ <text x="126" y="368" font-size="13" class="m">руки у машины</text>
+</svg></div>
+
+<div class="get">
+ <button id="dl" disabled>Скачать autodiag-1.13.0.zip</button>
+ <span class="state" id="dlState">Подключаю скачивание…</span>
+</div>
+<p class="note" style="margin-top:10px">Версия 1.13.0, 439 КБ. Распаковать в «Документы\autodiag» и запустить SETUP.bat. Проверено на эмуляторе и на машинах: BMW E87, Hyundai Santa Fe 2.0 CRDi (Сканматик SM2 PRO по Bluetooth).</p>
+<nav class="nav" aria-label="Разделы">
+ <a href="#install">Поставить</a><a href="#first">Первое подключение</a><a href="#say">Что сказать мне</a>
+ <a href="#adapters">Адаптеры</a><a href="#can">Умеет</a><a href="#new">Что нового</a></nav>
+</div></header>
+
+<main>
+<section class="band" id="install"><div class="wrap">
+<h2>Поставить на ноутбук</h2>
+<ol>
+ <li>Скачай архив и распакуй в папку <code>Документы\autodiag</code> (старую папку можно заменить - записи и выученные процедуры лежат в <code>logs</code> и <code>brands\*\learned</code>, их не трогай).</li>
+ <li>Запусти <code>SETUP.bat</code>: он ставит Python нужной разрядности, мост, проверку тестами и ярлык на рабочем столе.</li>
+ <li>Полностью перезапусти Claude: значок у часов → «Выход», открыть заново. После этого обновления моста подхватываются сами.</li>
+ <li>Ноутбук не усыплять и держать в интернете (можно раздать с телефона).</li>
+</ol>
+</div></section>
+
+<section class="band" id="first"><div class="wrap">
+<h2>Первое подключение: J2534</h2>
+<ol>
+ <li>Поставь драйвер J2534 адаптера с сайта производителя (Сканматик, Openport и др.).</li>
+ <li>Запусти <code>SETUP.bat</code> ещё раз: мост подстроится под разрядность драйвера (32 или 64 бит).</li>
+ <li>Снова перезапусти Claude.</li>
+ <li>Адаптер - в USB ноутбука и в разъём OBD. Зажигание включено, мотор можно не заводить. Слабая АКБ - поставь зарядное.</li>
+ <li>Напиши мне «первое подключение». Я по шагам проверю: драйвер, адаптер, напряжение, OBD, блоки марки, видна ли сырая шина - и скажу, что работает, а что нет.</li>
+</ol>
+</div></section>
+
+<section class="band" id="say"><div class="wrap">
+<h2>Что сказать мне в чате</h2>
+<div class="say" id="sayList"></div>
+</div></section>
+
+<section class="band" id="adapters"><div class="wrap">
+<h2>Адаптеры</h2>
+<table class="stack">
+ <thead><tr><th>Адаптер</th><th>Подходит</th><th>Что даёт</th></tr></thead>
+ <tbody id="adTable"></tbody>
+</table>
+<p class="note" style="margin-top:12px">Для учёбы у сканера (записать, как Лаунч делает сервисную функцию) нужен разветвитель OBD: 1 папа → 2 мамы, чтобы Лаунч и адаптер стояли вместе.</p>
+</div></section>
+
+<section class="band" id="can"><div class="wrap">
+<h2>Что умеет</h2>
+<div class="cols" id="caps"></div>
+<h3>Марки в словарях</h3>
+<ul class="brands" id="brands"></ul>
+<p class="note">Марки без открытого списка адресов (Mercedes, часть китайцев) - блоки ищутся прямо на машине и дописываются в словарь.</p>
+</div></section>
+
+<section class="band" id="new"><div class="wrap">
+<h2>Что нового в 1.13</h2>
+<ul>
+ <li>Учёба у сканера, живые данные: мост пишет шину, пока твой сканер показывает параметры, и по 2-3 числам с экрана («обороты 750 на ХХ, 2500 на газу») сам подбирает, где в ответе блока параметр и какой у него масштаб. Параметр сохраняется в словарь марки, и дальше запись живых данных идёт с названиями. Нужен J2534 и тройник OBD.</li>
+ <li>Тест пропусков по цилиндрам: 15 с холостой и 15 с на 2500 - мост читает счётчики пропусков, которые блок мотора сам ведёт по каждому цилиндру, и говорит, какой цилиндр, когда (холостой или обороты) и сколько вспышек пропущено. План: катушку на соседний цилиндр, свеча, форсунка, компрессия; пара 1-4 / 2-3 - сдвоенная катушка, соседние цилиндры - прокладка ГБЦ, размазано - смесь, подсос, топливо, фазы.</li>
+ <li>1.11.1-1.11.4 - первые настоящие машины: Сканматик SM2 PRO по Bluetooth (мост сам ставит 32-битного помощника для драйвера), старые машины на K-line - поиск блоков по адресам и другие пины разъёма, живые данные KWP с записью; BMW E-серии - свет (FRM), CAS, магнитола; Hyundai Santa Fe 2.0 CRDi (Bosch EDC15C7) - основные параметры мотора сверены со Сканматиком.</li>
+ <li>Раньше: ELM327 по Bluetooth LE, тест лямбд и катализатора, тест прогрева и термостата, фоновые замеры, тест АКБ и зарядки, сырая шина CAN, тест смеси ХХ/2500, BMW и MINI, GM, Subaru, Jeep, Mitsubishi, самопроверки мотора (режим 06), поиск блоков на 29-битных адресах.</li>
+</ul>
+</div></section>
+</main>
+
+<footer class="band" style="border-top:2px solid var(--ink)"><div class="wrap note">Автодиаг: мост для Claude на ноутбуке мастера. Машину меняет только то, что мастер подтвердил.</div></footer>
+
+<script>
+{
+const say = [
+ ["первое подключение", "проверю адаптер, драйвер, OBD, блоки и шину по шагам"],
+ ["проверь машину: троит на холодную", "полная проверка с разбором и планом ремонта"],
+ ["сделай тест смеси", "холостой и 2500: подсос, недолив или ДМРВ"],
+ ["проверь АКБ и зарядку", "заведёшь по команде - разберу пуск и генератор"],
+ ["проверь термостат", "заведи холодный и стой на ХХ - разберу прогрев"],
+ ["проверь лямбды и катализатор", "на прогретом: 2500 и три сброса газа"],
+ ["найди в шине педаль тормоза", "скажу, когда нажать - найду байт и бит"],
+ ["прочитай ошибки всех блоков", "коды всех блоков марки с расшифровкой"],
+ ["запиши, как Лаунч разводит колодки", "выучу сервисную функцию по записи шины"],
+ ["сделай отчёт для клиента", "страница с находками и планом"]
+];
+document.getElementById("sayList").innerHTML = say.map(([q, d], i) =>
+ `<div class="card"><div><q>${q}</q><br><span>${d}</span></div><button class="small" data-i="${i}">Скопировать</button></div>`).join("");
+document.getElementById("sayList").addEventListener("click", async e => {
+ const b = e.target.closest("button[data-i]"); if (!b) return;
+ try { await navigator.clipboard.writeText(say[+b.dataset.i][0]); b.textContent = "Скопировано"; }
+ catch (err) { b.textContent = "Не вышло - выдели текст"; }
+ setTimeout(() => { b.textContent = "Скопировать"; }, 1800);
+});
+
+const ad = [
+ ["J2534: Сканматик 2 / 2 Pro, Openport 2.0, другие с драйвером J2534", "yes", "Всё: все блоки, K-line старых машин, старые VW (TP2.0), BMW, сырая шина целиком, учёба у сканера"],
+ ["ELM327 USB (лучше OBDLink SX/EX, vLinker FS)", "yes", "OBD, живые данные, тест смеси, блоки на CAN, сырая шина с потерями; без учёбы у сканера и K-line блоков"],
+ ["ELM327 Bluetooth классический (OBDLink MX+)", "yes", "То же, что USB, после привязки в Windows (появится COM-порт)"],
+ ["ELM327 Bluetooth LE «для iPhone» (Rokodil ScanX, Vgate iCar Pro BLE)", "yes", "С 1.11: без привязки и COM-порта, мост находит сам; телефон от адаптера отключить"],
+ ["ELM327 Wi-Fi", "no", "Пока не поддерживается"],
+ ["Донглы Лаунча, кабели BMW K+DCAN и ENET, VAG KKL", "no", "Закрытые или другие протоколы"]
+];
+document.getElementById("adTable").innerHTML = ad.map(([n, ok, d]) =>
+ `<tr><td>${n}</td><td class="${ok}">${ok === "yes" ? "да" : "нет"}</td><td>${d}</td></tr>`).join("");
+
+const caps = [
+ ["Диагностика", "Полная проверка одним вызовом: VIN, коды, готовность, живые данные, самопроверки мотора; вывод - вероятная причина и кратчайший план от дешёвого к дорогому."],
+ ["Тест смеси", "Холостой и 2500 в одном разборе: подсос, недолив топлива или ДМРВ, переобогащение, разница рядов, застывшая лямбда."],
+ ["АКБ и зарядка", "Просадка и время прокрутки, зарядка на холостом и под нагрузкой; умную зарядку не путает с поломкой."],
+ ["Прогрев и термостат", "Кривая ОЖ: открылся ли термостат и как держит, перегрев, честность датчика ОЖ, когда включилась лямбда."],
+ ["Лямбды и катализатор", "Передняя живая или вялая (размах, отклик на отсечку), задняя повторяет переднюю - катализатор не держит."],
+ ["Пропуски по цилиндрам", "Счётчики пропусков, которые ведёт сам блок мотора: какой цилиндр, на холостом или на оборотах, сколько вспышек пропущено; план перестановок катушки, свечи, форсунки."],
+ ["Блоки марки", "Коды и данные всех блоков по словарю марки; поиск неизвестных блоков на 11 и 29 битах и по BMW-адресации."],
+ ["Сырая шина CAN", "Самый низкий уровень: кто что шлёт, какой байт что значит, свои кадры - с подтверждения."],
+ ["Учёба у сканера", "Записываю, как сканер делает функцию (колодки, адаптации), и потом делаю сам - с проверкой условий и подтверждения."],
+ ["Безопасность", "Чтение - свободно; стирание, запись и сервисные функции - только с подтверждения; прошивку не делаю."]
+];
+document.getElementById("caps").innerHTML = caps.map(([h, d]) => `<div><h3>${h}</h3><p>${d}</p></div>`).join("");
+
+const brands = ["VW · Audi · Skoda · Seat", "Hyundai · Kia", "Renault · Dacia", "Toyota · Lexus", "Lada", "Китайские",
+ "Ford", "Mazda", "Nissan", "Peugeot · Citroën", "Honda · Acura", "Subaru", "Jeep · Dodge · RAM",
+ "Chevrolet · Opel · Daewoo", "BMW · MINI", "Mitsubishi", "Mercedes (памятка)"];
+document.getElementById("brands").innerHTML = brands.map(b => `<li>${b}</li>`).join("");
+
+/* разъём OBD-II: 16 контактов, рабочие подсвечены цветами проводов */
+const pinColor = {4: "var(--gnd)", 5: "var(--gnd)", 6: "var(--canh)", 14: "var(--canl)", 16: "var(--plus)"};
+const pins = (x0, y1, y2, step, r) => Array.from({length: 16}, (_, i) => {
+ const n = i + 1, row = n <= 8 ? 0 : 1, col = row ? n - 9 : n - 1;
+ const fill = pinColor[n] || "var(--bg)";
+ return `<circle cx="${x0 + col * step}" cy="${row ? y2 : y1}" r="${r}" fill="${fill}" stroke="var(--ink)" stroke-width="1.5"/>`;
+}).join("");
+document.getElementById("pinsW").innerHTML = pins(66, 124, 160, 17.5, 5.5);
+document.getElementById("pinsN").innerHTML = pins(38, 66, 92, 13.2, 4.2);
+
+/* скачивание: архив - вложение страницы, сохраняем через возможность downloads */
+const btn = document.getElementById("dl"), st = document.getElementById("dlState");
+const FILE = "autodiag-1.13.0.zip";
+const ZIP_URL = "/_blob/97d79437bcabe5197e6496dd28f44244";             /* архив хранится как вложение страницы */
+let dl = null;
+const setState = t => { st.textContent = t; };
+const noDl = () => { btn.hidden = true; setState("Скачать из этого окна нельзя: открой страницу на claude.ai или напиши мне «пришли архив» - пришлю в чат."); };
+if (window.claude && typeof window.claude.use === "function") {
+ window.claude.use("downloads").then(ns => {
+  if (!ns) { noDl(); return; }
+  dl = ns; btn.disabled = false; setState("Готово к скачиванию");
+ }).catch(noDl);
+} else { noDl(); }
+btn.addEventListener("click", async () => {
+ if (!dl) return;
+ btn.disabled = true; setState("Готовлю файл…");
+ try {
+  if (ZIP_URL.startsWith("__")) throw {code: "missing"};
+  const r = await fetch(ZIP_URL);
+  if (!r.ok) throw {code: "missing"};
+  const res = await dl.save({filename: FILE, data: await r.blob()});
+  setState(res.status === "saved" ? "Сохранено. Распакуй и запусти SETUP.bat" : "Отправлено");
+ } catch (e) {
+  const code = e && e.code;
+  setState(code === "declined" ? "Отменено - можно нажать ещё раз"
+   : code === "rate_limited" ? "Окно сохранения уже открыто - подожди и нажми снова"
+   : code === "missing" ? "Архив не нашёлся - напиши мне «пришли архив», пришлю в чат"
+   : "Не вышло сохранить здесь - напиши мне «пришли архив», пришлю в чат");
+ } finally { btn.disabled = false; }
+});
+}
+</script>
+</body>
+</html>

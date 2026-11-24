@@ -1,0 +1,10 @@
+{
+ "brand": "china",
+ "title": "Китайские марки (Haval/GWM, Chery/Exeed/Omoda/Jaecoo, Geely, Changan, BYD, JAC, FAW, Dongfeng)",
+ "pad": "0x00",
+ "source": "Только стандартные адреса OBD-II (ISO 15765-4): двигатель 7E0/7E8, коробка 7E1/7E9. Проверенных открытых списков адресов блоков этих марок не нашлось (20.11.2026): блоки ищет find_modules('china') на машине; найденное дописывается сюда или в отдельную папку марки с пометкой, на какой модели проверено. Коды WMI марок - из статьи Wikipedia Vehicle identification number.",
+ "modules": [
+  {"key": "engine", "name": "Двигатель", "tx": "0x7E0", "rx": "0x7E8", "core": true},
+  {"key": "gearbox", "name": "Коробка передач", "tx": "0x7E1", "rx": "0x7E9", "core": true}
+ ]
+}

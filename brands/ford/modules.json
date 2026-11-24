@@ -1,0 +1,57 @@
+{
+ "brand": "ford",
+ "title": "Ford",
+ "pad": "0x00",
+ "source": "openpilot / opendbc (comma.ai, MIT): адреса запросов из values.py и fingerprints.py, сверены по аудиту tallerpro.enterprise PR #87 (22.09.2026); ответ = запрос + 8, как в openpilot. Двигатель 7E0 и коробка 7E1 - стандарт OBD. Остальные блоки (кузов, климат, подушки) в открытых источниках не подтверждены: искать find_modules и подписывать по номеру детали.",
+ "modules": [
+  {
+   "key": "engine",
+   "name": "Двигатель",
+   "tx": "0x7E0",
+   "rx": "0x7E8",
+   "core": true
+  },
+  {
+   "key": "gearbox",
+   "name": "Коробка передач",
+   "tx": "0x7E1",
+   "rx": "0x7E9",
+   "core": true
+  },
+  {
+   "key": "abs",
+   "name": "ABS / ESP",
+   "tx": "0x760",
+   "rx": "0x768",
+   "core": true
+  },
+  {
+   "key": "eps",
+   "name": "Усилитель руля (ЭУР)",
+   "tx": "0x730",
+   "rx": "0x738",
+   "core": true
+  },
+  {
+   "key": "shifter",
+   "name": "Селектор коробки (shift-by-wire)",
+   "tx": "0x732",
+   "rx": "0x73A",
+   "core": false
+  },
+  {
+   "key": "radar",
+   "name": "Радар (адаптивный круиз)",
+   "tx": "0x764",
+   "rx": "0x76C",
+   "core": false
+  },
+  {
+   "key": "camera",
+   "name": "Камера (линия разметки)",
+   "tx": "0x706",
+   "rx": "0x70E",
+   "core": false
+  }
+ ]
+}

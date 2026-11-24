@@ -1,0 +1,50 @@
+{
+ "brand": "nissan",
+ "title": "Nissan / Infiniti",
+ "pad": "0x00",
+ "source": "openpilot / opendbc (comma.ai, MIT): адреса запросов из values.py и fingerprints.py, сверены по аудиту tallerpro.enterprise PR #87 (22.09.2026); ответ = запрос + 8, как в openpilot. Двигатель 7E0 и коробка 7E1 - стандарт OBD. Остальные блоки (кузов, климат, подушки) в открытых источниках не подтверждены: искать find_modules и подписывать по номеру детали.",
+ "modules": [
+  {
+   "key": "engine",
+   "name": "Двигатель",
+   "tx": "0x7E0",
+   "rx": "0x7E8",
+   "core": true
+  },
+  {
+   "key": "gearbox",
+   "name": "Коробка передач (вариатор/АКПП)",
+   "tx": "0x7E1",
+   "rx": "0x7E9",
+   "core": true
+  },
+  {
+   "key": "abs",
+   "name": "ABS / VDC",
+   "tx": "0x740",
+   "rx": "0x748",
+   "core": true
+  },
+  {
+   "key": "eps",
+   "name": "Усилитель руля (ЭУР)",
+   "tx": "0x742",
+   "rx": "0x74A",
+   "core": true
+  },
+  {
+   "key": "cluster",
+   "name": "Приборная панель",
+   "tx": "0x743",
+   "rx": "0x74B",
+   "core": true
+  },
+  {
+   "key": "camera",
+   "name": "Камера",
+   "tx": "0x707",
+   "rx": "0x70F",
+   "core": false
+  }
+ ]
+}

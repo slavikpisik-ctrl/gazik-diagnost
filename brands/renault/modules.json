@@ -1,0 +1,680 @@
+{
+ "brand": "renault",
+ "title": "Renault / Dacia (Lada Largus, Nissan на платформах Renault - сверять)",
+ "pad": "0xFF",
+ "source": "Пары адресов: таблицы dnat/snat (адрес Renault -> CAN ID запроса/ответа) открытого проекта pyren, файл mod_elm.py (git.tzatzikiweeb.moe/tza/pyren). Подписаны только блоки, у которых назначение подтверждено: 7A двигатель (7E0/7E8 - стандарт OBD), 6E АКПП (7E1/7E9), 26 UCH 745/765 и 51 приборка 743/763 (журналы обмена в обсуждениях ddt4all на GitHub). Остальные - «Блок Renault, адрес XX»: кто это, видно из ответа scan_modules. Адреса с 29-битными CAN ID (5D, 60, D2) не включены. Заполнение кадров 0xFF - предположение.",
+ "modules": [
+  {
+   "key": "engine",
+   "name": "Двигатель (впрыск)",
+   "tx": "0x7E0",
+   "rx": "0x7E8",
+   "addr": "7A",
+   "core": true
+  },
+  {
+   "key": "gearbox",
+   "name": "Коробка-автомат",
+   "tx": "0x7E1",
+   "rx": "0x7E9",
+   "addr": "6E",
+   "core": true
+  },
+  {
+   "key": "uch",
+   "name": "Кузовной блок UCH (BCM)",
+   "tx": "0x745",
+   "rx": "0x765",
+   "addr": "26",
+   "core": true
+  },
+  {
+   "key": "cluster",
+   "name": "Приборная панель",
+   "tx": "0x743",
+   "rx": "0x763",
+   "addr": "51",
+   "core": true
+  },
+  {
+   "key": "a01",
+   "name": "Блок Renault, адрес 01",
+   "tx": "0x740",
+   "rx": "0x760",
+   "addr": "01",
+   "core": false
+  },
+  {
+   "key": "a02",
+   "name": "Блок Renault, адрес 02",
+   "tx": "0x704",
+   "rx": "0x724",
+   "addr": "02",
+   "core": false
+  },
+  {
+   "key": "a04",
+   "name": "Блок Renault, адрес 04",
+   "tx": "0x742",
+   "rx": "0x762",
+   "addr": "04",
+   "core": false
+  },
+  {
+   "key": "a06",
+   "name": "Блок Renault, адрес 06",
+   "tx": "0x790",
+   "rx": "0x791",
+   "addr": "06",
+   "core": false
+  },
+  {
+   "key": "a07",
+   "name": "Блок Renault, адрес 07",
+   "tx": "0x751",
+   "rx": "0x771",
+   "addr": "07",
+   "core": false
+  },
+  {
+   "key": "a08",
+   "name": "Блок Renault, адрес 08",
+   "tx": "0x758",
+   "rx": "0x778",
+   "addr": "08",
+   "core": false
+  },
+  {
+   "key": "a09",
+   "name": "Блок Renault, адрес 09",
+   "tx": "0x7E3",
+   "rx": "0x7EB",
+   "addr": "09",
+   "core": false
+  },
+  {
+   "key": "a0d",
+   "name": "Блок Renault, адрес 0D",
+   "tx": "0x755",
+   "rx": "0x775",
+   "addr": "0D",
+   "core": false
+  },
+  {
+   "key": "a0e",
+   "name": "Блок Renault, адрес 0E",
+   "tx": "0x74E",
+   "rx": "0x76E",
+   "addr": "0E",
+   "core": false
+  },
+  {
+   "key": "a0f",
+   "name": "Блок Renault, адрес 0F",
+   "tx": "0x750",
+   "rx": "0x770",
+   "addr": "0F",
+   "core": false
+  },
+  {
+   "key": "a11",
+   "name": "Блок Renault, адрес 11",
+   "tx": "0x7C3",
+   "rx": "0x7C9",
+   "addr": "11",
+   "core": false
+  },
+  {
+   "key": "a12",
+   "name": "Блок Renault, адрес 12",
+   "tx": "0x7C9",
+   "rx": "0x7C3",
+   "addr": "12",
+   "core": false
+  },
+  {
+   "key": "a13",
+   "name": "Блок Renault, адрес 13",
+   "tx": "0x712",
+   "rx": "0x732",
+   "addr": "13",
+   "core": false
+  },
+  {
+   "key": "a1a",
+   "name": "Блок Renault, адрес 1A",
+   "tx": "0x711",
+   "rx": "0x731",
+   "addr": "1A",
+   "core": false
+  },
+  {
+   "key": "a1b",
+   "name": "Блок Renault, адрес 1B",
+   "tx": "0x7A4",
+   "rx": "0x7AC",
+   "addr": "1B",
+   "core": false
+  },
+  {
+   "key": "a1c",
+   "name": "Блок Renault, адрес 1C",
+   "tx": "0x74B",
+   "rx": "0x76B",
+   "addr": "1C",
+   "core": false
+  },
+  {
+   "key": "a1e",
+   "name": "Блок Renault, адрес 1E",
+   "tx": "0x748",
+   "rx": "0x768",
+   "addr": "1E",
+   "core": false
+  },
+  {
+   "key": "a23",
+   "name": "Блок Renault, адрес 23",
+   "tx": "0x753",
+   "rx": "0x773",
+   "addr": "23",
+   "core": false
+  },
+  {
+   "key": "a24",
+   "name": "Блок Renault, адрес 24",
+   "tx": "0x75D",
+   "rx": "0x77D",
+   "addr": "24",
+   "core": false
+  },
+  {
+   "key": "a25",
+   "name": "Блок Renault, адрес 25",
+   "tx": "0x70C",
+   "rx": "0x700",
+   "addr": "25",
+   "core": false
+  },
+  {
+   "key": "a27",
+   "name": "Блок Renault, адрес 27",
+   "tx": "0x74D",
+   "rx": "0x76D",
+   "addr": "27",
+   "core": false
+  },
+  {
+   "key": "a28",
+   "name": "Блок Renault, адрес 28",
+   "tx": "0x78A",
+   "rx": "0x7D7",
+   "addr": "28",
+   "core": false
+  },
+  {
+   "key": "a29",
+   "name": "Блок Renault, адрес 29",
+   "tx": "0x744",
+   "rx": "0x764",
+   "addr": "29",
+   "core": false
+  },
+  {
+   "key": "a2a",
+   "name": "Блок Renault, адрес 2A",
+   "tx": "0x74F",
+   "rx": "0x76F",
+   "addr": "2A",
+   "core": false
+  },
+  {
+   "key": "a2b",
+   "name": "Блок Renault, адрес 2B",
+   "tx": "0x723",
+   "rx": "0x735",
+   "addr": "2B",
+   "core": false
+  },
+  {
+   "key": "a2c",
+   "name": "Блок Renault, адрес 2C",
+   "tx": "0x752",
+   "rx": "0x772",
+   "addr": "2C",
+   "core": false
+  },
+  {
+   "key": "a2e",
+   "name": "Блок Renault, адрес 2E",
+   "tx": "0x79C",
+   "rx": "0x7BC",
+   "addr": "2E",
+   "core": false
+  },
+  {
+   "key": "a2f",
+   "name": "Блок Renault, адрес 2F",
+   "tx": "0x74C",
+   "rx": "0x76C",
+   "addr": "2F",
+   "core": false
+  },
+  {
+   "key": "a32",
+   "name": "Блок Renault, адрес 32",
+   "tx": "0x756",
+   "rx": "0x776",
+   "addr": "32",
+   "core": false
+  },
+  {
+   "key": "a3a",
+   "name": "Блок Renault, адрес 3A",
+   "tx": "0x7D6",
+   "rx": "0x7D2",
+   "addr": "3A",
+   "core": false
+  },
+  {
+   "key": "a3c",
+   "name": "Блок Renault, адрес 3C",
+   "tx": "0x7D9",
+   "rx": "0x7DB",
+   "addr": "3C",
+   "core": false
+  },
+  {
+   "key": "a40",
+   "name": "Блок Renault, адрес 40",
+   "tx": "0x707",
+   "rx": "0x727",
+   "addr": "40",
+   "core": false
+  },
+  {
+   "key": "a46",
+   "name": "Блок Renault, адрес 46",
+   "tx": "0x7CD",
+   "rx": "0x7CF",
+   "addr": "46",
+   "core": false
+  },
+  {
+   "key": "a47",
+   "name": "Блок Renault, адрес 47",
+   "tx": "0x788",
+   "rx": "0x7A8",
+   "addr": "47",
+   "core": false
+  },
+  {
+   "key": "a4d",
+   "name": "Блок Renault, адрес 4D",
+   "tx": "0x79D",
+   "rx": "0x7BD",
+   "addr": "4D",
+   "core": false
+  },
+  {
+   "key": "a50",
+   "name": "Блок Renault, адрес 50",
+   "tx": "0x718",
+   "rx": "0x738",
+   "addr": "50",
+   "core": false
+  },
+  {
+   "key": "a57",
+   "name": "Блок Renault, адрес 57",
+   "tx": "0x747",
+   "rx": "0x767",
+   "addr": "57",
+   "core": false
+  },
+  {
+   "key": "a59",
+   "name": "Блок Renault, адрес 59",
+   "tx": "0x714",
+   "rx": "0x734",
+   "addr": "59",
+   "core": false
+  },
+  {
+   "key": "a5b",
+   "name": "Блок Renault, адрес 5B",
+   "tx": "0x785",
+   "rx": "0x7A5",
+   "addr": "5B",
+   "core": false
+  },
+  {
+   "key": "a61",
+   "name": "Блок Renault, адрес 61",
+   "tx": "0x7B7",
+   "rx": "0x7BA",
+   "addr": "61",
+   "core": false
+  },
+  {
+   "key": "a62",
+   "name": "Блок Renault, адрес 62",
+   "tx": "0x7DC",
+   "rx": "0x7DD",
+   "addr": "62",
+   "core": false
+  },
+  {
+   "key": "a63",
+   "name": "Блок Renault, адрес 63",
+   "tx": "0x73D",
+   "rx": "0x73E",
+   "addr": "63",
+   "core": false
+  },
+  {
+   "key": "a64",
+   "name": "Блок Renault, адрес 64",
+   "tx": "0x7D4",
+   "rx": "0x7D5",
+   "addr": "64",
+   "core": false
+  },
+  {
+   "key": "a66",
+   "name": "Блок Renault, адрес 66",
+   "tx": "0x719",
+   "rx": "0x739",
+   "addr": "66",
+   "core": false
+  },
+  {
+   "key": "a67",
+   "name": "Блок Renault, адрес 67",
+   "tx": "0x792",
+   "rx": "0x793",
+   "addr": "67",
+   "core": false
+  },
+  {
+   "key": "a68",
+   "name": "Блок Renault, адрес 68",
+   "tx": "0x75A",
+   "rx": "0x77E",
+   "addr": "68",
+   "core": false
+  },
+  {
+   "key": "a6b",
+   "name": "Блок Renault, адрес 6B",
+   "tx": "0x795",
+   "rx": "0x7B5",
+   "addr": "6B",
+   "core": false
+  },
+  {
+   "key": "a77",
+   "name": "Блок Renault, адрес 77",
+   "tx": "0x7CA",
+   "rx": "0x7DA",
+   "addr": "77",
+   "core": false
+  },
+  {
+   "key": "a79",
+   "name": "Блок Renault, адрес 79",
+   "tx": "0x7E2",
+   "rx": "0x7EA",
+   "addr": "79",
+   "core": false
+  },
+  {
+   "key": "a7c",
+   "name": "Блок Renault, адрес 7C",
+   "tx": "0x75C",
+   "rx": "0x77C",
+   "addr": "7C",
+   "core": false
+  },
+  {
+   "key": "a81",
+   "name": "Блок Renault, адрес 81",
+   "tx": "0x73F",
+   "rx": "0x761",
+   "addr": "81",
+   "core": false
+  },
+  {
+   "key": "a82",
+   "name": "Блок Renault, адрес 82",
+   "tx": "0x7AA",
+   "rx": "0x7AD",
+   "addr": "82",
+   "core": false
+  },
+  {
+   "key": "a86",
+   "name": "Блок Renault, адрес 86",
+   "tx": "0x782",
+   "rx": "0x7A2",
+   "addr": "86",
+   "core": false
+  },
+  {
+   "key": "a87",
+   "name": "Блок Renault, адрес 87",
+   "tx": "0x780",
+   "rx": "0x7A0",
+   "addr": "87",
+   "core": false
+  },
+  {
+   "key": "a91",
+   "name": "Блок Renault, адрес 91",
+   "tx": "0x7E5",
+   "rx": "0x7ED",
+   "addr": "91",
+   "core": false
+  },
+  {
+   "key": "a93",
+   "name": "Блок Renault, адрес 93",
+   "tx": "0x79B",
+   "rx": "0x7BB",
+   "addr": "93",
+   "core": false
+  },
+  {
+   "key": "a95",
+   "name": "Блок Renault, адрес 95",
+   "tx": "0x7E4",
+   "rx": "0x7EC",
+   "addr": "95",
+   "core": false
+  },
+  {
+   "key": "a97",
+   "name": "Блок Renault, адрес 97",
+   "tx": "0x7D8",
+   "rx": "0x7C8",
+   "addr": "97",
+   "core": false
+  },
+  {
+   "key": "aa5",
+   "name": "Блок Renault, адрес A5",
+   "tx": "0x705",
+   "rx": "0x725",
+   "addr": "A5",
+   "core": false
+  },
+  {
+   "key": "aa6",
+   "name": "Блок Renault, адрес A6",
+   "tx": "0x706",
+   "rx": "0x726",
+   "addr": "A6",
+   "core": false
+  },
+  {
+   "key": "aa7",
+   "name": "Блок Renault, адрес A7",
+   "tx": "0x713",
+   "rx": "0x733",
+   "addr": "A7",
+   "core": false
+  },
+  {
+   "key": "aa8",
+   "name": "Блок Renault, адрес A8",
+   "tx": "0x796",
+   "rx": "0x7B6",
+   "addr": "A8",
+   "core": false
+  },
+  {
+   "key": "ac0",
+   "name": "Блок Renault, адрес C0",
+   "tx": "0x799",
+   "rx": "0x7B9",
+   "addr": "C0",
+   "core": false
+  },
+  {
+   "key": "ad1",
+   "name": "Блок Renault, адрес D1",
+   "tx": "0x7E6",
+   "rx": "0x7EE",
+   "addr": "D1",
+   "core": false
+  },
+  {
+   "key": "ade",
+   "name": "Блок Renault, адрес DE",
+   "tx": "0x6BC",
+   "rx": "0x69C",
+   "addr": "DE",
+   "core": false
+  },
+  {
+   "key": "adf",
+   "name": "Блок Renault, адрес DF",
+   "tx": "0x641",
+   "rx": "0x5C1",
+   "addr": "DF",
+   "core": false
+  },
+  {
+   "key": "ae0",
+   "name": "Блок Renault, адрес E0",
+   "tx": "0x60B",
+   "rx": "0x58B",
+   "addr": "E0",
+   "core": false
+  },
+  {
+   "key": "ae1",
+   "name": "Блок Renault, адрес E1",
+   "tx": "0x63A",
+   "rx": "0x5BA",
+   "addr": "E1",
+   "core": false
+  },
+  {
+   "key": "ae2",
+   "name": "Блок Renault, адрес E2",
+   "tx": "0x63B",
+   "rx": "0x5BB",
+   "addr": "E2",
+   "core": false
+  },
+  {
+   "key": "ae3",
+   "name": "Блок Renault, адрес E3",
+   "tx": "0x73A",
+   "rx": "0x4A7",
+   "addr": "E3",
+   "core": false
+  },
+  {
+   "key": "ae4",
+   "name": "Блок Renault, адрес E4",
+   "tx": "0x74F",
+   "rx": "0x757",
+   "addr": "E4",
+   "core": false
+  },
+  {
+   "key": "ae6",
+   "name": "Блок Renault, адрес E6",
+   "tx": "0x622",
+   "rx": "0x484",
+   "addr": "E6",
+   "core": false
+  },
+  {
+   "key": "ae8",
+   "name": "Блок Renault, адрес E8",
+   "tx": "0x644",
+   "rx": "0x5C4",
+   "addr": "E8",
+   "core": false
+  },
+  {
+   "key": "aea",
+   "name": "Блок Renault, адрес EA",
+   "tx": "0x79A",
+   "rx": "0x4B3",
+   "addr": "EA",
+   "core": false
+  },
+  {
+   "key": "aeb",
+   "name": "Блок Renault, адрес EB",
+   "tx": "0x638",
+   "rx": "0x5B8",
+   "addr": "EB",
+   "core": false
+  },
+  {
+   "key": "aec",
+   "name": "Блок Renault, адрес EC",
+   "tx": "0x637",
+   "rx": "0x5B7",
+   "addr": "EC",
+   "core": false
+  },
+  {
+   "key": "aed",
+   "name": "Блок Renault, адрес ED",
+   "tx": "0x714",
+   "rx": "0x704",
+   "addr": "ED",
+   "core": false
+  },
+  {
+   "key": "af7",
+   "name": "Блок Renault, адрес F7",
+   "tx": "0x716",
+   "rx": "0x736",
+   "addr": "F7",
+   "core": false
+  },
+  {
+   "key": "af8",
+   "name": "Блок Renault, адрес F8",
+   "tx": "0x717",
+   "rx": "0x737",
+   "addr": "F8",
+   "core": false
+  },
+  {
+   "key": "afa",
+   "name": "Блок Renault, адрес FA",
+   "tx": "0x75B",
+   "rx": "0x77B",
+   "addr": "FA",
+   "core": false
+  }
+ ]
+}

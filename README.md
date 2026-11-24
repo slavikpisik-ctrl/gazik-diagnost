@@ -1,0 +1,108 @@
+# Autodiag
+
+**An AI car diagnostician: a bridge between an AI model and a real car through an OBD diagnostic adapter.**
+
+[Русский](README_RU.md) · [Changelog (RU)](CHANGELOG_RU.md) · [Guide for AI models](AGENTS.md) · [Roadmap (RU)](ROADMAP.md)
+
+Autodiag gives an AI (Claude, a local model in LM Studio, or any other MCP-capable model) hands and
+eyes inside the car. It connects through the adapter, reads fault codes from every module and live data,
+and runs guided tests. It does not stop at a list of codes: it returns **a plan**: the most likely cause
+and the shortest path to the fix. That means what to check first, with what tool, what each result
+means, and what to replace.
+
+It was built by a diagnostician at a multi-brand workshop, for use next to the car. You type a short
+complaint ("misfires when cold", "no power"). The AI queries the car and answers to the point.
+The user interface and the AI's answers are in Russian.
+
+## Features
+- **Any make, OBD-II:** VIN, fault codes, freeze frame, live data, monitor readiness, on-board test
+  results (mode 06), calibration IDs (CALID/CVN).
+- **Make-specific modules:** module dictionaries and per-make agents for:
+  - VW/Skoda/Audi/Seat (UDS and legacy TP2.0), Hyundai/Kia, BMW/MINI (F and E series);
+  - Toyota/Lexus, Renault, Lada, Ford, Mazda, Nissan, Honda, PSA, Mercedes, GM, Chrysler/Jeep,
+    Subaru, Mitsubishi;
+  - Chinese makes (Haval, Chery, Geely, Changan, BYD...).
+- **Older cars:** K-line (KWP2000, ISO 9141), module search by address, alternative connector pins.
+- **Fault analysis:** codes + live data + the mechanic's symptoms -> ranked causes and a check plan
+  from cheapest to most expensive. Also a before/after-repair comparison.
+- **Guided tests, each with a verdict and a plan:**
+  - per-cylinder misfire: which cylinder and when, plus a coil/plug/injector swap plan;
+  - fuel mixture at idle and 2500 rpm: vacuum leak vs. fuel delivery;
+  - O2 sensors and catalyst;
+  - warm-up and thermostat;
+  - battery and charging.
+- **Live data logging** to CSV (opens in Excel), including background logging over a whole drive.
+- **Learning from your scan tool:** the bridge listens to the bus while your scanner (Scanmatik, a
+  dealer tool) shows live data or performs a service function. Afterwards it can do the same itself:
+  named and scaled parameters, and one-command procedures.
+- **Diagnostic report** for the customer.
+- **Button window** (desktop shortcut "Автодиаг") for working without AI.
+- **Car and adapter simulator:** everything can be tried without a car.
+
+## Adapters
+- **J2534:** Scanmatik SM2 PRO (USB and Bluetooth), Tactrix Openport, Mongoose and others. 32-bit
+  drivers work through a bundled helper that the bridge installs itself.
+- **ELM327:** USB, Bluetooth (COM port) and Bluetooth LE without a COM port (Rokodil ScanX,
+  Vgate iCar Pro BLE, vLinker BLE).
+
+## Install (Windows)
+1. Download and unzip, preferably to a short path such as `C:\autodiag` or `Documents\autodiag`.
+2. Run `setup\SETUP.bat` and wait for "ГОТОВО" (done). Python is installed automatically; internet required.
+3. Fully restart the Claude app (tray icon -> Exit, then open again).
+4. Test without a car: ask "подключись к эмулятору и прочитай ошибки" ("connect to the simulator and read the codes").
+
+At the car: plug the adapter into USB (or pair Bluetooth) and into the OBD port, ignition on, and ask
+for "первое подключение" (first connection). The AI checks the driver, adapter, voltage and modules step by step.
+
+## Other AI models (LM Studio, Cursor, Gemini CLI...)
+The bridge is a standard MCP server and works with any MCP-capable client:
+- **LM Studio** (local model on the laptop): `setup\LMSTUDIO.bat` registers the bridge automatically.
+  Use a model that supports tool calling.
+- **Any client, by command:** ready-made configs with this computer's paths are
+  `setup\other_ai\mcp_lite.json`, `mcp_read.json` and `mcp_full.json`, written by the installer:
+  ```json
+  {"mcpServers": {"autodiag": {
+    "command": "C:\\autodiag\\.venv\\Scripts\\python.exe",
+    "args": ["-m", "bridge.server", "--profile", "lite"],
+    "env": {"PYTHONPATH": "C:\\autodiag", "PYTHONUTF8": "1"}}}}
+  ```
+- **Clients that need a URL:** `setup\AUTODIAG_HTTP.bat`, then `http://127.0.0.1:8766/mcp`.
+  The bridge listens on this computer only.
+
+The model reads [AGENTS.md](AGENTS.md), or calls the `guide` tool, and knows what to do next.
+The human picks the profile:
+- `lite`: for local models; 15 core tools, read-only, short descriptions;
+- `read`: all read-only tools;
+- `full`: everything; changes only after the human says yes.
+
+## Safety: allowed / not allowed
+- **Free:** reading, module search, logs and bus recordings.
+- **Only after the human's explicit "yes":** clearing codes, changing a module setting, sending a
+  raw frame to the bus, running a procedure.
+- **Blocked inside the bridge:** module flashing and memory writes. Security gateways (VAG SFD,
+  FCA SGW) are not bypassed.
+- Service commands (brakes, adaptations) are never invented. The bridge only replays what was
+  recorded from a real scan tool.
+- One adapter, one owner at a time: the AI, another AI, or the button window.
+
+## Tested
+Covered by 160+ tests on simulators. Real cars so far:
+- BMW E87: Scanmatik SM2 PRO over Bluetooth, E-series over KWP2000.
+- Hyundai Santa Fe 2.0 CRDi: K-line, Bosch EDC15C7.
+
+## Not yet
+- DoIP (Ethernet, cars from about 2019), CAN FD, J1850 (older US cars).
+- Ready-made service procedures: they appear as you record them from your scan tool.
+- Actuator tests and adaptations learned from scanner recordings: in progress (see [ROADMAP](ROADMAP.md)).
+
+## Layout
+```
+bridge/      the bridge: protocols (OBD-II, UDS, KWP2000, TP2.0, K-line), adapters, tests, analysis
+brands/      per-make module dictionaries; what was learned from scan tools (learned/)
+setup/       Windows installer, configs for Claude and other AI clients, the button window
+tests/       simulator-based tests
+AGENTS.md    guide for any AI model (generated from the bridge: python -m bridge.agents_doc)
+CLAUDE.md    guide for Claude (conductor and per-make agents)
+```
+Run the bridge by hand: `python -m bridge.server [--profile full|read|lite] [--http --port 8766]`.
+Run the tests: `python -m pytest tests`.

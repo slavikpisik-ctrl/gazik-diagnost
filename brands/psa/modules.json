@@ -1,0 +1,184 @@
+{
+ "brand": "psa",
+ "title": "Peugeot / Citroen / DS (PSA)",
+ "pad": null,
+ "source": "Открытый проект ludwig-v/arduino-psa-diag, файл ECU_LIST.md: пары CAN ID запрос:ответ блоков PSA (названия - как в Diagbox: INJ, BOITEVIT, ABRASR, BSI/BMF, COMBINE...). Ответ блока PSA НЕ равен запросу + 8: пары взяты как есть. Русские имена - перевод сокращений; при сомнении ориентируйся на код PSA в скобках.",
+ "modules": [
+  {
+   "key": "engine",
+   "name": "Двигатель (INJ)",
+   "tx": "0x6A8",
+   "rx": "0x688",
+   "addr": "",
+   "core": true
+  },
+  {
+   "key": "engine_t",
+   "name": "Двигатель, стандартный адрес OBD (INJ_T)",
+   "tx": "0x7E0",
+   "rx": "0x7E8",
+   "addr": "",
+   "core": false
+  },
+  {
+   "key": "gearbox",
+   "name": "Коробка-автомат (BOITEVIT)",
+   "tx": "0x6A9",
+   "rx": "0x689",
+   "addr": "",
+   "core": true
+  },
+  {
+   "key": "abs",
+   "name": "ABS / ESP (ABRASR)",
+   "tx": "0x6AD",
+   "rx": "0x68D",
+   "addr": "",
+   "core": true
+  },
+  {
+   "key": "airbag",
+   "name": "Подушки безопасности (AIRBAG)",
+   "tx": "0x744",
+   "rx": "0x644",
+   "addr": "",
+   "core": true
+  },
+  {
+   "key": "bsi",
+   "name": "Блок кузова BSI (BSI/BSM/BMF)",
+   "tx": "0x752",
+   "rx": "0x652",
+   "addr": "",
+   "core": true
+  },
+  {
+   "key": "cluster",
+   "name": "Приборная панель (COMBINE)",
+   "tx": "0x75F",
+   "rx": "0x65F",
+   "addr": "",
+   "core": true
+  },
+  {
+   "key": "clim",
+   "name": "Климат (CLIM)",
+   "tx": "0x76D",
+   "rx": "0x66D",
+   "addr": "",
+   "core": true
+  },
+  {
+   "key": "steering",
+   "name": "Усилитель руля (DIRECTN)",
+   "tx": "0x6B5",
+   "rx": "0x695",
+   "addr": "",
+   "core": true
+  },
+  {
+   "key": "epb",
+   "name": "Электрический стояночный тормоз (FSE)",
+   "tx": "0x6B3",
+   "rx": "0x693",
+   "addr": "",
+   "core": true
+  },
+  {
+   "key": "radio",
+   "name": "Магнитола (AUTORADIO)",
+   "tx": "0x760",
+   "rx": "0x660",
+   "addr": "",
+   "core": false
+  },
+  {
+   "key": "telematic",
+   "name": "Телематика / навигация (TELEMAT)",
+   "tx": "0x764",
+   "rx": "0x664",
+   "addr": "",
+   "core": false
+  },
+  {
+   "key": "display",
+   "name": "Дисплей (AFFICHEUR)",
+   "tx": "0x765",
+   "rx": "0x665",
+   "addr": "",
+   "core": false
+  },
+  {
+   "key": "parking",
+   "name": "Парктроники (AAS)",
+   "tx": "0x75D",
+   "rx": "0x65D",
+   "addr": "",
+   "core": false
+  },
+  {
+   "key": "alarm",
+   "name": "Сигнализация (ALARMES)",
+   "tx": "0x75C",
+   "rx": "0x65C",
+   "addr": "",
+   "core": false
+  },
+  {
+   "key": "tpms",
+   "name": "Давление в шинах (SPNEU)",
+   "tx": "0x6B8",
+   "rx": "0x698",
+   "addr": "",
+   "core": false
+  },
+  {
+   "key": "fap_additive",
+   "name": "Присадка сажевого фильтра (ADDITIVATION)",
+   "tx": "0x775",
+   "rx": "0x675",
+   "addr": "",
+   "core": false
+  },
+  {
+   "key": "radar",
+   "name": "Радар адаптивного круиза (ARTIV)",
+   "tx": "0x6B6",
+   "rx": "0x696",
+   "addr": "",
+   "core": false
+  },
+  {
+   "key": "heater",
+   "name": "Догреватель (CHAUFFADD)",
+   "tx": "0x731",
+   "rx": "0x711",
+   "addr": "",
+   "core": false
+  },
+  {
+   "key": "bcm",
+   "name": "Блок BCM (новые платформы)",
+   "tx": "0x76B",
+   "rx": "0x66B",
+   "addr": "",
+   "core": false
+  },
+  {
+   "key": "hdc",
+   "name": "HDC",
+   "tx": "0x742",
+   "rx": "0x642",
+   "addr": "",
+   "core": false
+  },
+  {
+   "key": "asr_plus",
+   "name": "ASRPLUS / MCM",
+   "tx": "0x6BD",
+   "rx": "0x69D",
+   "addr": "",
+   "core": false
+  }
+ ]
+}

@@ -1,0 +1,46 @@
+{
+ "brand": "subaru",
+ "title": "Subaru",
+ "pad": "0x00",
+ "source": "openpilot / opendbc (comma.ai, MIT), opendbc/car/subaru/fingerprints.py: двигатель 0x7E0, коробка 0x7E1, ABS/VDC 0x7B0, ЭУР 0x746, EyeSight 0x787; ответ = запрос + 8. Опознание: UDS 22 F182 (application data) и 22 F100 для EyeSight.",
+ "ident": [
+  "22F182"
+ ],
+ "modules": [
+  {
+   "key": "engine",
+   "name": "Двигатель (ECM)",
+   "tx": "0x7E0",
+   "rx": "0x7E8",
+   "core": true
+  },
+  {
+   "key": "gearbox",
+   "name": "Коробка передач (TCM, вариатор Lineartronic)",
+   "tx": "0x7E1",
+   "rx": "0x7E9",
+   "core": true
+  },
+  {
+   "key": "abs",
+   "name": "ABS / VDC",
+   "tx": "0x7B0",
+   "rx": "0x7B8",
+   "core": true
+  },
+  {
+   "key": "eps",
+   "name": "Усилитель руля (ЭУР)",
+   "tx": "0x746",
+   "rx": "0x74E",
+   "core": true
+  },
+  {
+   "key": "eyesight",
+   "name": "Камера EyeSight",
+   "tx": "0x787",
+   "rx": "0x78F",
+   "core": false
+  }
+ ]
+}

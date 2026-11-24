@@ -1,0 +1,90 @@
+"""Окно для человека: страница и кнопки поверх тех же функций моста (на эмуляторе)."""
+import json
+import threading
+import urllib.error
+import urllib.request
+
+import pytest
+
+from bridge import gui
+from bridge import server as srv
+from bridge.session import Session
+
+
+@pytest.fixture
+def base(home, monkeypatch):
+    monkeypatch.setattr(srv, "session", Session(home))
+    monkeypatch.setattr(gui, "APP", gui.App())
+    httpd = gui.make_server(0)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{httpd.server_address[1]}"
+    httpd.shutdown()
+    srv.session.detach()
+
+
+def get(url, headers=None):
+    req = urllib.request.Request(url, headers=headers or {})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        return r.read().decode("utf-8")
+
+
+def post(url, body, headers=None):
+    req = urllib.request.Request(url, json.dumps(body).encode(), method="POST",
+                                 headers={"Content-Type": "application/json", **(headers or {})})
+    with urllib.request.urlopen(req, timeout=120) as r:
+        return json.loads(r.read())
+
+
+def act(base, action, **params):
+    return post(base + "/api/run", {"action": action, "params": params})
+
+
+def test_page_and_lists(base):
+    page = get(base + "/")
+    assert "Автодиаг" in page and "Ошибки всех блоков" in page
+    ads = json.loads(get(base + "/api/adapters"))
+    assert any(a["adapter"] == "sim" and a["port"] == "leak" for a in ads)
+    brands = json.loads(get(base + "/api/brands"))
+    assert {"key": "vag", "title": "VW / Skoda / Audi / Seat"} in brands
+    mods = json.loads(get(base + "/api/modules/vag"))
+    assert any(m["key"] == "engine" and m["name"].startswith("[01]") for m in mods)
+    st = json.loads(get(base + "/api/state"))
+    assert st["connected"] is False
+
+
+def test_buttons_on_emulator(base):
+    r = act(base, "connect", adapter="sim", port="leak")
+    assert r["text"].startswith("Подключено") and r["state"]["connected"]
+    assert r["state"]["volts"] is not None
+    r = act(base, "check")
+    assert "P0171" in r["text"] and r["state"]["brand"] == "sim"
+    assert "Подсос" in act(base, "diagnose", symptoms="плавают обороты", stage="idle")["text"]
+    assert "обороты" in act(base, "live")["text"]
+    rec = act(base, "record", seconds="1")["text"]
+    assert "Записано" in rec and ".csv" in rec
+    assert "ответили" in act(base, "modules")["text"]
+    assert "Ответили блоков" in act(base, "dtcs")["text"]
+    assert "7E8" in act(base, "clear", module="obd", reason="тест")["text"]
+    assert act(base, "disconnect")["state"]["connected"] is False
+
+
+def test_old_vag_button(base):
+    r = act(base, "connect", adapter="sim", port="demo", old_vag="1")
+    assert "TP2.0" in r["text"] and r["state"]["old_vag"] and r["state"]["brand"] == "vag"
+    assert "ответили: 5" in act(base, "modules")["text"]
+    assert "группа 001" in act(base, "live")["text"]
+    assert "гр001.1" in act(base, "record", seconds="1")["text"]
+
+
+def test_needs_brand(base):
+    act(base, "connect", adapter="sim", port="demo")
+    gui.APP.brand = ""
+    assert "Выбери марку" in act(base, "dtcs")["text"]
+
+
+def test_foreign_pages_are_refused(base):
+    with pytest.raises(urllib.error.HTTPError) as e:
+        post(base + "/api/run", {"action": "disconnect"}, {"Origin": "http://evil.example"})
+    assert e.value.code == 403
+    with pytest.raises(urllib.error.HTTPError):
+        get(base + "/api/state", {"Host": "evil.example"})

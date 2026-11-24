@@ -1,0 +1,139 @@
+"""Старые VAG: VW TP2.0 + KWP2000 на эмуляторе шины."""
+import pytest
+
+from bridge import server as srv
+from bridge import tp20
+from bridge.session import Session
+from bridge.transports.sim import SimKwpEcu, SimRawCan, SimTp20Bus, old_vw_bus
+
+
+@pytest.fixture
+def s(home, monkeypatch):
+    monkeypatch.setattr(srv, "session", Session(home))
+    yield srv
+    srv.session.detach()
+
+
+def make(bus=None, **kw):
+    bus = bus or old_vw_bus()
+    t = tp20.Tp20Transport(SimRawCan(bus), **kw)
+    t.open()
+    return bus, t
+
+
+def test_channel_and_session():
+    bus, t = make()
+    resp = t.request(0x01, 0, tp20.IDENT, 1.0)
+    assert resp[:2] == b"\x5A\x9B"
+    text = tp20.decode_ident(resp)
+    assert "03C906056DP" in text and "1.4l R4 TSI" in text
+    engine = bus.ecus[0x01]
+    assert engine.requests_seen[0] == b"\x10\x89"          # сессия открыта сама
+    setup = [d for cid, d in bus.bus_log if cid == 0x200]
+    assert setup[0][:2] == b"\x01\xC0"
+
+
+def test_dtcs_and_clear():
+    bus, t = make()
+    resp = t.request(0x01, 0, tp20.READ_DTCS, 1.0)
+    codes = tp20.decode_dtcs(resp)
+    assert codes == ["16555 (= P0171), статус 0x60 - смесь слишком бедная, банк 1",
+                     "17978 (= P1570), статус 0x60"]
+    assert t.request(0x01, 0, tp20.CLEAR_DTCS, 1.0)[:1] == b"\x54"
+    assert tp20.decode_dtcs(t.request(0x01, 0, tp20.READ_DTCS, 1.0)) == []
+
+
+def test_silent_module():
+    _, t = make()
+    with pytest.raises(tp20.Tp20Silent):
+        t.request(0x42, 0, tp20.IDENT, 0.2)
+
+
+def test_long_messages_both_ways():
+    """Ответ и запрос длиннее одного блока (15 пакетов): подтверждения по ходу."""
+    long_ident = bytes(range(0x30, 0x7A)) * 2              # 148 байт
+    bus = SimTp20Bus([SimKwpEcu(0x01, long_ident)])
+    _, t = make(bus)
+    resp = t.request(0x01, 0, tp20.IDENT, 1.0)
+    assert resp == b"\x5A\x9B" + long_ident
+    acks = [d for cid, d in bus.bus_log if d and d[0] >> 4 == 0xB and cid != 0x300]
+    assert acks, "тестер подтверждал пакеты блока"
+    big = b"\x31" + bytes(120)
+    resp = t.request(0x01, 0, big, 1.0)
+    assert resp == b"\x7F\x31\x11"                          # дошло целиком, блок ответил
+
+
+def test_channel_reopens_after_idle():
+    bus, t = make(idle_check=0.0)
+    t.request(0x01, 0, tp20.IDENT, 1.0)
+    bus.channels.clear()                                     # блок закрыл канал (долго молчали)
+    bus.ecus[0x01].session = 0
+    resp = t.request(0x01, 0, tp20.IDENT, 1.0)
+    assert resp[:2] == b"\x5A\x9B"
+    assert bus.ecus[0x01].requests_seen.count(b"\x10\x89") == 2
+
+
+def test_one_channel_at_a_time():
+    bus, t = make()
+    t.request(0x01, 0, tp20.IDENT, 1.0)
+    t.request(0x03, 0, tp20.IDENT, 1.0)
+    assert len(bus.channels) == 1                           # канал двигателя закрыт (A8)
+
+
+def test_codes():
+    assert tp20.vag_code_text(16684) == "16684 (= P0300)"
+    assert tp20.vag_code_text(17965) == "17965 (= P1557)"
+    assert tp20.vag_code_text(1130) == "01130"
+    assert tp20.decode_dtcs(b"\x58\x01\xFF\xFF\x88") == []
+
+
+def test_server_old_vw(s):
+    o = s.connect("sim", "vw-old")
+    assert "TP2.0" in o
+    scan = s.scan_modules("vag", "core")
+    assert "ответили: 5" in scan
+    assert "[01] " in scan and "03C906056DP" in scan and "MK60EC1" in scan
+    d = s.read_dtcs("vag", "engine")
+    assert "16555 (= P0171)" in d and "17978 (= P1570)" in d
+    alld = s.read_dtcs("vag")
+    assert "Ответили блоков: 5" in alld and "01130" in alld and "ошибок нет" in alld
+    r = s.uds_read("vag", "01", "21 01")
+    assert "61 01" in r and "блок выполнил" in r
+    assert "1.4l R4 TSI" in s.uds_read("vag", "engine", "1A 9B")
+    assert "не чтение" in s.uds_read("vag", "01", "14 FF 00")
+    c = s.clear_dtcs("vag", "brakes", "проверка")
+    assert "стёрты" in c and "ошибок нет" in c
+    assert "OBD-II недоступен" in s.obd_scan()
+    assert "TP2.0" in s.procedure_run("vag", "x", "проверка")
+    assert "нет адреса VAG" in s.read_dtcs("vag", "123:456")
+
+
+def test_connect_errors(s):
+    assert "J2534" in s.connect("elm327", "COM9", protocol="tp20")
+    assert "protocol" in s.connect("sim", protocol="kwp1281")
+
+
+def test_groups(s):
+    s.connect("sim", "vw-old")
+    r = s.uds_read("vag", "01", "21 01")
+    assert "группа 001: 800 об/мин | 90 °C | 3.906 % | 14 В" in r
+    assert tp20.format_group(9, b"\x61\x09\x63\x01\x02").endswith("[63 01 02] сырое")
+
+
+def test_live_record_old_vw(s):
+    s.connect("sim", "vw-old")
+    r = s.live_record(1, "1,2", "vag", "01", period=0.1)
+    assert "Записано" in r and "гр001.1, об/мин: 800 / 800 / 800" in r
+    path = r.split(": ", 1)[1].split("\n")[0]
+    text = open(path, encoding="utf-8-sig").read()
+    assert text.startswith("время, с;гр001.1, об/мин") and ";3,906;" in text
+
+
+def test_channel_dead_without_idle_check():
+    """Канал умер, а проверка простоя не сработала (часы Windows шагают по ~16 мс):
+    запрос должен сам переоткрыть канал и пройти."""
+    bus, t = make(idle_check=3600.0)
+    t.request(0x01, 0, tp20.IDENT, 1.0)
+    bus.channels.clear()
+    bus.ecus[0x01].session = 0
+    assert t.request(0x01, 0, tp20.IDENT, 1.0)[:2] == b"\x5A\x9B"

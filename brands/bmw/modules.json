@@ -1,0 +1,276 @@
+{
+  "brand": "bmw",
+  "title": "BMW / MINI",
+  "pad": "0x00",
+  "dtc_style": "maker_hex",
+  "source": "Адреса блоков: список F-серии 2016 модельного года (github.com/brodee227/bmw-f, помечен автором как неполный); EGS 0x18 - по форуму racechrono. Схема связи (расширенная адресация ISO-TP: запрос с 0x6F1, адрес блока первым байтом, ответ с 0x600 + адрес, первым байтом F1) - описания D-CAN и пример сессии ELM327 (quantexlab: ATSH6F1, ATCEA, ATFCSD). Добивка кадров 00 - по журналу OVMS для BMW i3. E-серия (D-CAN, 2007+, блоки отвечают по KWP2000): адреса 00 JBBF, 02 SZL, 40 CAS, 63 CCC/CIC, 64 PDC, 72 FRM - общепринятая адресация E-серии; на E87 (2026-11) 40, 63, 72 ответили по KWP2000, 72 опознан как FRM3 по номеру 61359383050 (каталог BMW: Footwell module 3).",
+  "modules": [
+    {
+      "key": "dme",
+      "name": "Двигатель (DME/DDE)",
+      "tx": "0x6F1",
+      "rx": "0x612",
+      "ext": "0x12",
+      "core": true
+    },
+    {
+      "key": "egs",
+      "name": "Автоматическая коробка (EGS)",
+      "tx": "0x6F1",
+      "rx": "0x618",
+      "ext": "0x18",
+      "core": true
+    },
+    {
+      "key": "dsc",
+      "name": "ABS / DSC",
+      "tx": "0x6F1",
+      "rx": "0x629",
+      "ext": "0x29",
+      "core": true
+    },
+    {
+      "key": "eps",
+      "name": "Усилитель руля (EPS)",
+      "tx": "0x6F1",
+      "rx": "0x630",
+      "ext": "0x30",
+      "core": true
+    },
+    {
+      "key": "acsm",
+      "name": "Подушки безопасности (ACSM)",
+      "tx": "0x6F1",
+      "rx": "0x601",
+      "ext": "0x01",
+      "core": true
+    },
+    {
+      "key": "kombi",
+      "name": "Приборная панель (KOMBI)",
+      "tx": "0x6F1",
+      "rx": "0x660",
+      "ext": "0x60",
+      "core": true
+    },
+    {
+      "key": "fem_gw",
+      "name": "Шлюз в переднем модуле (FEM, ZGW)",
+      "tx": "0x6F1",
+      "rx": "0x610",
+      "ext": "0x10",
+      "core": true
+    },
+    {
+      "key": "fem_body",
+      "name": "Передний модуль кузова (FEM: CAS, FRM, JBBF)",
+      "tx": "0x6F1",
+      "rx": "0x640",
+      "ext": "0x40",
+      "core": true,
+      "e_name": "CAS - доступ в машину и иммобилайзер (CAS, E-серия)"
+    },
+    {
+      "key": "rem",
+      "name": "Задний модуль кузова (REM)",
+      "tx": "0x6F1",
+      "rx": "0x672",
+      "ext": "0x72",
+      "core": true,
+      "e_name": "Модуль в ногах водителя: свет, стёкла, зеркала (FRM, E-серия)"
+    },
+    {
+      "key": "ihka",
+      "name": "Климат (IHKA)",
+      "tx": "0x6F1",
+      "rx": "0x678",
+      "ext": "0x78",
+      "core": true
+    },
+    {
+      "key": "ekpm",
+      "name": "Управление бензонасосом (EKPM)",
+      "tx": "0x6F1",
+      "rx": "0x617",
+      "ext": "0x17",
+      "core": false
+    },
+    {
+      "key": "icm",
+      "name": "Интегрированное управление шасси (ICM)",
+      "tx": "0x6F1",
+      "rx": "0x61C",
+      "ext": "0x1C",
+      "core": false
+    },
+    {
+      "key": "vdc",
+      "name": "Управление подвеской (VDC)",
+      "tx": "0x6F1",
+      "rx": "0x676",
+      "ext": "0x76",
+      "core": false
+    },
+    {
+      "key": "kafas",
+      "name": "Камера помощи водителю (KAFAS)",
+      "tx": "0x6F1",
+      "rx": "0x65D",
+      "ext": "0x5D",
+      "core": false
+    },
+    {
+      "key": "hc2",
+      "name": "Контроль смены полосы (HC2)",
+      "tx": "0x6F1",
+      "rx": "0x608",
+      "ext": "0x08",
+      "core": false
+    },
+    {
+      "key": "trsvc",
+      "name": "Камеры кругового обзора (TRSVC)",
+      "tx": "0x6F1",
+      "rx": "0x606",
+      "ext": "0x06",
+      "core": false
+    },
+    {
+      "key": "fzd",
+      "name": "Блок крыши (FZD)",
+      "tx": "0x6F1",
+      "rx": "0x656",
+      "ext": "0x56",
+      "core": false
+    },
+    {
+      "key": "hu",
+      "name": "Головное устройство (HU NBT)",
+      "tx": "0x6F1",
+      "rx": "0x663",
+      "ext": "0x63",
+      "core": false,
+      "e_name": "Головное устройство (CCC / CIC / M-ASK, E-серия)"
+    },
+    {
+      "key": "zbe",
+      "name": "Контроллер iDrive (ZBE)",
+      "tx": "0x6F1",
+      "rx": "0x667",
+      "ext": "0x67",
+      "core": false
+    },
+    {
+      "key": "tbx",
+      "name": "Сенсорная панель iDrive (TBX)",
+      "tx": "0x6F1",
+      "rx": "0x635",
+      "ext": "0x35",
+      "core": false
+    },
+    {
+      "key": "lhm_l",
+      "name": "Светодиодная фара, основной модуль (LHM)",
+      "tx": "0x6F1",
+      "rx": "0x643",
+      "ext": "0x43",
+      "core": false
+    },
+    {
+      "key": "lhm_r",
+      "name": "Светодиодная фара, основной модуль (LHM), второй",
+      "tx": "0x6F1",
+      "rx": "0x644",
+      "ext": "0x44",
+      "core": false
+    },
+    {
+      "key": "tms_l",
+      "name": "Модуль фары (TMS)",
+      "tx": "0x6F1",
+      "rx": "0x641",
+      "ext": "0x41",
+      "core": false
+    },
+    {
+      "key": "tms_r",
+      "name": "Модуль фары (TMS), второй",
+      "tx": "0x6F1",
+      "rx": "0x642",
+      "ext": "0x42",
+      "core": false
+    },
+    {
+      "key": "sm_1",
+      "name": "Модуль сиденья (SM)",
+      "tx": "0x6F1",
+      "rx": "0x66D",
+      "ext": "0x6D",
+      "core": false
+    },
+    {
+      "key": "sm_2",
+      "name": "Модуль сиденья (SM), второй",
+      "tx": "0x6F1",
+      "rx": "0x66E",
+      "ext": "0x6E",
+      "core": false
+    },
+    {
+      "key": "asd",
+      "name": "Активный звук (ASD)",
+      "tx": "0x6F1",
+      "rx": "0x63F",
+      "ext": "0x3F",
+      "core": false
+    },
+    {
+      "key": "ampt",
+      "name": "Усилитель (AMPT)",
+      "tx": "0x6F1",
+      "rx": "0x637",
+      "ext": "0x37",
+      "core": false
+    },
+    {
+      "key": "ghas",
+      "name": "GHAS (назначение в источнике не подтверждено)",
+      "tx": "0x6F1",
+      "rx": "0x60F",
+      "ext": "0x0F",
+      "core": false
+    },
+    {
+      "key": "atm",
+      "name": "ATM (назначение в источнике не подтверждено)",
+      "tx": "0x6F1",
+      "rx": "0x661",
+      "ext": "0x61",
+      "core": false
+    },
+    {
+      "key": "jbbf",
+      "name": "Блок предохранителей и реле (JBBF / JBE, E-серия)",
+      "tx": "0x6F1",
+      "rx": "0x600",
+      "ext": "0x00",
+      "core": true
+    },
+    {
+      "key": "szl",
+      "name": "Блок подрулевых переключателей (SZL, E-серия)",
+      "tx": "0x6F1",
+      "rx": "0x602",
+      "ext": "0x02",
+      "core": false
+    },
+    {
+      "key": "pdc",
+      "name": "Парктроник (PDC, E-серия)",
+      "tx": "0x6F1",
+      "rx": "0x664",
+      "ext": "0x64",
+      "core": false
+    }
+  ]
+}

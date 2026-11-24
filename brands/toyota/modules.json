@@ -1,0 +1,137 @@
+{
+ "brand": "toyota",
+ "title": "Toyota / Lexus",
+ "pad": "0x00",
+ "ident": [
+  "1A 88 01"
+ ],
+ "source": "openpilot / opendbc (comma.ai, MIT), selfdrive/car/toyota/values.py: FW_QUERY_CONFIG и extra_ecus - гибрид 0x7E2, SRS 0x780, КПП 0x701 и 0x7E1, климат 0x7C4; двигатель 0x700 - пример (Ecu.engine, 0x700) в вики Fingerprinting; 0x7E0 - стандарт OBD. Ответ = запрос + 8 (как в openpilot). Опознание KWP: запрос 1A 88 01, ответ 5A 88 01 (TOYOTA_VERSION_REQUEST_KWP). Адреса 0x7C0, 0x713, 0x747, 0x716, 0x724, 0x730, 0x7B3, 0x7A0, 0x7A1, 0x784 упомянуты там же в комментариях без назначения - в словаре без имени. Блоки за шлюзом 0x750 с подадресом (кузов, радар, камера) мост пока не поддерживает. ЭУР 0x7A1 - по аудиту opendbc (tallerpro PR #87). ABS не подписан: адрес не подтверждён. Заполнение кадров 0x00 - предположение.",
+ "modules": [
+  {
+   "key": "engine",
+   "name": "Двигатель",
+   "tx": "0x7E0",
+   "rx": "0x7E8",
+   "core": true
+  },
+  {
+   "key": "gearbox",
+   "name": "Коробка передач",
+   "tx": "0x7E1",
+   "rx": "0x7E9",
+   "core": true
+  },
+  {
+   "key": "hybrid",
+   "name": "Гибридная система (HV)",
+   "tx": "0x7E2",
+   "rx": "0x7EA",
+   "core": true
+  },
+  {
+   "key": "airbag",
+   "name": "Подушки безопасности (SRS)",
+   "tx": "0x780",
+   "rx": "0x788",
+   "core": true
+  },
+  {
+   "key": "aircon",
+   "name": "Кондиционер / климат",
+   "tx": "0x7C4",
+   "rx": "0x7CC",
+   "core": true
+  },
+  {
+   "key": "engine2",
+   "name": "Двигатель (второй адрес, TSS2)",
+   "tx": "0x700",
+   "rx": "0x708",
+   "core": false
+  },
+  {
+   "key": "gearbox2",
+   "name": "Коробка передач (второй адрес)",
+   "tx": "0x701",
+   "rx": "0x709",
+   "core": false
+  },
+  {
+   "key": "hybrid2",
+   "name": "Гибридная система (второй адрес)",
+   "tx": "0x7D2",
+   "rx": "0x7DA",
+   "core": false
+  },
+  {
+   "key": "b7c0",
+   "name": "Блок Toyota 0x7C0",
+   "tx": "0x7C0",
+   "rx": "0x7C8",
+   "core": false
+  },
+  {
+   "key": "b713",
+   "name": "Блок Toyota 0x713",
+   "tx": "0x713",
+   "rx": "0x71B",
+   "core": false
+  },
+  {
+   "key": "b747",
+   "name": "Блок Toyota 0x747",
+   "tx": "0x747",
+   "rx": "0x74F",
+   "core": false
+  },
+  {
+   "key": "b716",
+   "name": "Блок Toyota 0x716",
+   "tx": "0x716",
+   "rx": "0x71E",
+   "core": false
+  },
+  {
+   "key": "b724",
+   "name": "Блок Toyota 0x724",
+   "tx": "0x724",
+   "rx": "0x72C",
+   "core": false
+  },
+  {
+   "key": "b730",
+   "name": "Блок Toyota 0x730",
+   "tx": "0x730",
+   "rx": "0x738",
+   "core": false
+  },
+  {
+   "key": "b7b3",
+   "name": "Блок Toyota 0x7B3",
+   "tx": "0x7B3",
+   "rx": "0x7BB",
+   "core": false
+  },
+  {
+   "key": "b7a0",
+   "name": "Блок Toyota 0x7A0",
+   "tx": "0x7A0",
+   "rx": "0x7A8",
+   "core": false
+  },
+  {
+   "key": "eps",
+   "name": "Усилитель руля (ЭУР)",
+   "tx": "0x7A1",
+   "rx": "0x7A9",
+   "core": true
+  },
+  {
+   "key": "b784",
+   "name": "Блок Toyota 0x784",
+   "tx": "0x784",
+   "rx": "0x78C",
+   "core": false
+  }
+ ]
+}

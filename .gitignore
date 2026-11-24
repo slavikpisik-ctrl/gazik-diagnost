@@ -1,0 +1,8 @@
+logs/
+.venv/
+.py32/
+__pycache__/
+.pytest_cache/
+*.pyc
+setup/other_ai/*.json
+.claude/settings.local.json

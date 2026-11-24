@@ -1,0 +1,22 @@
+{
+ "brand": "mitsubishi",
+ "title": "Mitsubishi",
+ "pad": "0x00",
+ "source": "Открытого списка адресов блоков Mitsubishi нет. Двигатель 7E0/7E8 - стандарт OBD. Блок батареи (BMU) Outlander PHEV: запрос 761, ответ 762, данные 21 01 - по форуму владельцев (myoutlanderphev.com, «Extracting useful data from your OBDII port»). Остальные блоки - только с машины через find_modules.",
+ "modules": [
+  {
+   "key": "engine",
+   "name": "Двигатель",
+   "tx": "0x7E0",
+   "rx": "0x7E8",
+   "core": true
+  },
+  {
+   "key": "bmu_phev",
+   "name": "Блок высоковольтной батареи (BMU), Outlander PHEV",
+   "tx": "0x761",
+   "rx": "0x762",
+   "core": false
+  }
+ ]
+}
