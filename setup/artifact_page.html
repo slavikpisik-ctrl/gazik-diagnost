@@ -141,10 +141,10 @@ code{font-family:Consolas,"Courier New",monospace;font-size:15px;background:var(
 </svg></div>
 
 <div class="get">
- <button id="dl" disabled>Скачать gazik-diagnost-1.15.1.zip</button>
+ <button id="dl" disabled>Скачать gazik-diagnost-1.15.2.zip</button>
  <span class="state" id="dlState">Подключаю скачивание…</span>
 </div>
-<p class="note" style="margin-top:10px">Версия 1.15.1, 5,3 МБ (с базами сигналов). Распаковать в «Документы\gazik-diagnost» и запустить SETUP.bat. Проверено на эмуляторе и на машинах: BMW E87, Hyundai Santa Fe 2.0 CRDi (Сканматик SM2 PRO по Bluetooth).</p>
+<p class="note" style="margin-top:10px">Версия 1.15.2, 5,3 МБ (с базами сигналов). Распаковать в «Документы\gazik-diagnost» и запустить SETUP.bat. Проверено на эмуляторе и на машинах: BMW E87, Hyundai Santa Fe 2.0 CRDi (Сканматик SM2 PRO по Bluetooth).</p>
 <nav class="nav" aria-label="Разделы">
  <a href="#install">Поставить</a><a href="#first">Первое подключение</a><a href="#say">Что сказать мне</a>
  <a href="#adapters">Адаптеры</a><a href="#can">Умеет</a><a href="#new">Что нового</a></nav>
@@ -197,6 +197,7 @@ code{font-family:Consolas,"Courier New",monospace;font-size:15px;background:var(
 <section class="band" id="new"><div class="wrap">
 <h2>Что нового в 1.15</h2>
 <ul>
+ <li>1.15.2 - сам начинает работу: подключился к машине - полная проверка уже идёт фоном, пока ты говоришь жалобу. Плюс база шины BMW E8x/E9x (335 кадров).</li>
  <li>1.15.1 - похожие случаи: мост запоминает жалобу и коды, а итог - со слов диагноста («что помогло»). На следующей машине с похожей жалобой подскажет, что тогда помогло.</li>
  <li>Умный мост: после каждого разбора и теста мост сам пересчитывает главные причины и говорит один следующий шаг - самый дешёвый тест, который их разделит, с фразой, что сделать у машины. Тесты кончились - ручная проверка по плану и выводы прошлых машин этой марки.</li>
  <li>Новые базы: DBC BYD Tang, старые DBC opendbc (Hyundai/Kia, VW Golf 4, MQB, X-Trail...), OBDb MG.</li>
@@ -286,8 +287,8 @@ document.getElementById("pinsN").innerHTML = pins(38, 66, 92, 13.2, 4.2);
 
 /* скачивание: архив - вложение страницы, сохраняем через возможность downloads */
 const btn = document.getElementById("dl"), st = document.getElementById("dlState");
-const FILE = "gazik-diagnost-1.15.1.zip";
-const ZIP_URL = "/_blob/3414916c3d63f7ef8792910d6f61f5da";             /* архив хранится как вложение страницы */
+const FILE = "gazik-diagnost-1.15.2.zip";
+const ZIP_URL = "/_blob/9b726e15b97c3869f14670dc81b4373c";             /* архив хранится как вложение страницы */
 let dl = null;
 const setState = t => { st.textContent = t; };
 const noDl = () => { btn.hidden = true; setState("Скачать из этого окна нельзя: открой страницу на claude.ai или напиши мне «пришли архив» - пришлю в чат."); };

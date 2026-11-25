@@ -21,6 +21,9 @@
 Папка `opendbc/legacy/` - из форка https://github.com/BYDcar/opendbc-byd (MIT, см. `opendbc/legacy/LICENSE`
 и `SOURCE.txt`): DBC BYD Tang PHEV 2015 и старые собранные DBC opendbc (hyundai_kia_generic и др.).
 
+Папка `opendbc/bmw_e8x/` - из форка https://github.com/dzid26/opendbc-BMW-E8x-E9x (MIT, см. `LICENSE`,
+`SOURCE.txt`): BMW E8x/E9x.
+
 ## Обновить
 `python setup/update_signals.py` - скачает свежие версии (нужны git и интернет). Новые модели
 OBDb - имена репозиториев по строке в `obdb/WANTED.txt`.

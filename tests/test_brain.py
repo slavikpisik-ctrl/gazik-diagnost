@@ -49,3 +49,15 @@ def test_similar_case_from_other_car(s, home):
     s.diagnose("плавают обороты на холостом", "idle")
     out = s.next_step()
     assert "похожий случай" in out and "шланг вентиляции картера" in out, out
+
+
+def test_connect_starts_full_check_itself(s):
+    out = s.connect("sim", "misfire", auto_check="yes")
+    assert "Полная проверка пошла сама" in out
+    res = s.job_status(wait_seconds=50)
+    for _ in range(5):
+        if "VIN" in res:
+            break
+        res = s.job_status(wait_seconds=50)
+    assert "VIN" in res, res
+    assert "Полная проверка пошла сама" not in s.connect("sim", "misfire")   # эмулятор по умолчанию - нет

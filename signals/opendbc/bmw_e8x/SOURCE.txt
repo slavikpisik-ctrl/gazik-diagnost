@@ -1,0 +1,1 @@
+https://github.com/dzid26/opendbc-BMW-E8x-E9x commit 5282ed5fe6a2653e9899b66fdef50b70b9c4ef5c (форк commaai/opendbc, MIT): opendbc/dbc/bmw_e9x_e8x.dbc - BMW E8x/E9x (1-я и 3-я серия 2004-2013)

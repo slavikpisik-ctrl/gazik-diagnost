@@ -283,7 +283,8 @@ def _unplugged_hint(notes: List[str]) -> str:
 
 @server.tool(annotations=READ)
 @_safe
-def connect(adapter: str = "auto", port: str = "", bitrate: int = 500000, protocol: str = "") -> str:
+def connect(adapter: str = "auto", port: str = "", bitrate: int = 500000, protocol: str = "",
+            auto_check: str = "auto") -> str:
     """Подключиться к адаптеру.
 
     adapter: 'auto' (по умолчанию: мост сам ищет J2534, потом ELM327 на USB/Bluetooth, потом
@@ -294,6 +295,9 @@ def connect(adapter: str = "auto", port: str = "", bitrate: int = 500000, protoc
           (можно пусто, если адаптер один); для sim - 'demo', 'vw', 'audi', 'kia',
           'vw-old' (VW ~2008 на TP2.0) или неисправность 'leak', 'pump', 'lambda', 'thermostat', 'charging', 'misfire', 'catalyst'.
     bitrate: скорость CAN, обычно 500000.
+    auto_check: 'auto' - на настоящем адаптере (не эмулятор) мост сразу сам начинает полную проверку
+          фоном (опознание, коды всех блоков, разбор): итог - job_status(wait_seconds=45), а
+          full_check(symptoms) подхватит её; 'no' - не начинать; 'yes' - начать и на эмуляторе.
     protocol: пусто - обычный режим (OBD-II и UDS); 'tp20' - старые VW/Skoda/Audi/Seat
           примерно 2004-2012 (VW TP2.0 + KWP2000), нужен J2534. В этом режиме
           блоки зовутся адресом VAG (01 двигатель, 03 ABS, 17 приборка), общий OBD-II недоступен.
@@ -371,6 +375,15 @@ def connect(adapter: str = "auto", port: str = "", bitrate: int = 500000, protoc
     if _tp20(transport):
         extra = ("\nРежим старых VAG: scan_modules / read_dtcs / uds_read / clear_dtcs "
                  "с брендом 'vag', блок - адресом (01, 03, 17...). Общий OBD-II тут не работает.")
+    want = auto_check.strip().lower()
+    if want == "yes" or (want == "auto" and kind != "sim" and not proto):
+        job = session.job
+        if job is None or not job.active:
+            job = FullCheckJob("", "")
+            session.job = job
+            job.start()
+            extra += ("\nПолная проверка пошла сама, фоном (опознание, коды всех блоков, разбор). "
+                      "Итог - job_status(wait_seconds=45); жалобу - потом в diagnose/next_step.")
     return f"Подключено: {transport.describe()}\n{_volts(transport)}{extra}"
 
 
