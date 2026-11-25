@@ -20,7 +20,7 @@ from typing import Dict, List, Optional, Tuple
 from mcp.server.mcpserver import MCPServer
 from mcp.types import ToolAnnotations
 
-from . import __version__, obd2
+from . import fastpoll, __version__, obd2
 from . import procedures as procs
 from . import dtc_text, tp20
 from .tp20 import Tp20Transport
@@ -519,16 +519,24 @@ def obd_live(pids: str = "") -> str:
     """
     t = session.need()
     wanted = [int(x, 16) for x in pids.replace(" ", "").split(",") if x] or obd2.DEFAULT_LIVE
+    try:                                    # адресно блоку мотора и по 6 PID за запрос - быстрее
+        reader: Optional[_EngineReader] = _EngineReader(t)
+        got = reader.read([p for p in wanted if p in reader.supported])
+    except (ToolError, TransportError):
+        got = {}
     lines = []
     for pid in wanted:
-        answers = _obd(t, bytes([0x01, pid]), 0.4)
-        answers = [p for _, p in answers if len(p) >= 3 and p[0] == 0x41 and p[1] == pid]
-        if not answers:
+        data = got.get(pid)
+        if data is None:
+            answers = _obd(t, bytes([0x01, pid]), 0.4)
+            answers = [p for _, p in answers if len(p) >= 3 and p[0] == 0x41 and p[1] == pid]
+            data = answers[0][2:] if answers else None
+        if data is None:
             lines.append(f"  {pid:02X}: не поддерживается")
             continue
-        decoded = obd2.decode_pid(pid, answers[0][2:])
+        decoded = obd2.decode_pid(pid, data)
         if decoded is None:
-            lines.append(f"  {pid:02X}: {hexs(answers[0][2:])} (расшифровки нет)")
+            lines.append(f"  {pid:02X}: {hexs(data)} (расшифровки нет)")
         else:
             name, value, unit = decoded
             lines.append(f"  {name}: {value:g} {unit}".rstrip())
@@ -550,21 +558,34 @@ def _live_sampler(t: Transport, what: str, brand: str, module: str):
         if _tp20(t):
             raise ToolError("в режиме TP2.0 укажи brand='vag' и module (например '01')")
         pids = [int(x, 16) for x in items] or obd2.DEFAULT_LIVE
+        try:                                # быстро: адресно блоку мотора и по 6 PID за запрос
+            reader: Optional[_EngineReader] = _EngineReader(t)
+        except (ToolError, TransportError):
+            reader = None
+        fast = [p for p in pids if reader is not None and p in reader.supported]
+        state = {"first": True, "silent": set()}
 
         def sample() -> List[Tuple[str, object]]:
+            got = reader.read(fast) if reader is not None and fast else {}
             row = []
             for pid in pids:
-                answers = [p for _, p in _obd(t, bytes([0x01, pid]), 0.4)
-                           if len(p) >= 3 and p[0] == 0x41 and p[1] == pid]
-                decoded = obd2.decode_pid(pid, answers[0][2:]) if answers else None
+                data = got.get(pid)
+                if data is None and pid not in fast and pid not in state["silent"]:
+                    answers = [p for _, p in _obd(t, bytes([0x01, pid]), 0.4)
+                               if len(p) >= 3 and p[0] == 0x41 and p[1] == pid]
+                    data = answers[0][2:] if answers else None
+                    if data is None and state["first"]:
+                        state["silent"].add(pid)      # никто не ответил - дальше не ждём его каждый круг
+                decoded = obd2.decode_pid(pid, data) if data is not None else None
                 if decoded is None:
-                    col, val = f"PID {pid:02X}", hexs(answers[0][2:]) if answers else None
+                    col, val = f"PID {pid:02X}", hexs(data) if data is not None else None
                 else:
                     name, val, unit = decoded
                     col = f"{name}, {unit}" if unit else name
                 row.append((col, val))
+            state["first"] = False
             return row
-        return sample, "obd"
+        return fastpoll.timed(sample), "obd"
     table = session.table(brand)
     table.apply(t)
     m = table.find(module)
@@ -610,7 +631,7 @@ def _live_sampler(t: Transport, what: str, brand: str, module: str):
                 else:
                     row.append((f"21 {lid:02X}", data.hex(" ").upper()))
             return row
-        return sample, f"kwp{m.tx:02X}"
+        return fastpoll.timed(sample), f"kwp{m.tx:02X}"
     if _tp20(t):
         groups = [int(x) for x in items] or [1, 2, 3]
 
@@ -624,28 +645,24 @@ def _live_sampler(t: Transport, what: str, brand: str, module: str):
                 for i, (val, unit) in enumerate(tp20.decode_group(resp), 1):
                     row.append((f"гр{g:03d}.{i}, {unit}" if unit else f"гр{g:03d}.{i}", val))
             return row
-        return sample, f"{m.addr}"
+        return fastpoll.timed(sample), f"{m.addr}"
     dids = [int(x, 16) for x in items]
     if not dids:
         raise ToolError("для блока по UDS укажи what - номера DID в hex, например 'F40C,F40D'")
+    batch = fastpoll.DidBatch(lambda req: t.request(tx, rx, req, 1.0), dids)
 
     def sample() -> List[Tuple[str, object]]:
         row = []
-        for did in dids:
-            req = bytes([0x22, did >> 8, did & 0xFF])
-            try:
-                resp = t.request(tx, rx, req, 1.0)
-            except NoResponse:
-                row.append((f"DID {did:04X}", None))
-                continue
-            ok = resp[:3] == bytes([0x62, did >> 8, did & 0xFF])
-            taught = learn.params_for(session.home, brand, m.tx, f"22 {did:04X}") if ok else []
+        for did, data in batch.read().items():     # после первого круга - пачкой одним запросом
+            taught = learn.params_for(session.home, brand, m.tx, f"22 {did:04X}") if data is not None else []
             if taught:
-                row += [(learn.column(sp, f"22 {did:04X}"), learn.value(sp, resp[3:])) for sp in taught]
+                row += [(learn.column(sp, f"22 {did:04X}"), learn.value(sp, data)) for sp in taught]
                 continue
-            row.append((f"DID {did:04X}", hexs(resp[3:]) if ok else None))
+            row.append((f"DID {did:04X}", hexs(data) if data is not None else None))
         return row
-    return sample, m.key
+    fast_sample = fastpoll.timed(sample)
+    fast_sample.batch = batch                       # type: ignore[attr-defined]
+    return fast_sample, m.key
 
 
 def _cell(v: object) -> str:
@@ -669,7 +686,9 @@ def live_record(seconds: float = 30, what: str = "", brand: str = "", module: st
     блок из нескольких слов пишется столбцами '21 2E.1', '21 2E.2'...
     seconds: сколько писать (1-1800). До 50 с - ответ сразу итогом; дольше - запись идёт ФОНОМ
     (Claude Desktop обрывает вызов через ~60 с), итог - job_status(wait_seconds=45).
-    period: пауза между кругами опроса, с.
+    period: пауза между кругами опроса, с (0 - как можно чаще, для разгонов).
+    Скорость: OBD - адресно блоку мотора по 6 PID за запрос; UDS - после первого круга несколько
+    DID одним запросом (блок не умеет - по одному). В итоге - сколько длится круг (цель 0,5 с).
     Пример: человек держит 2500 об/мин - запиши 20 с и сравни коррекции с холостым;
     поездка с плавающей неисправностью - live_record(seconds=600) фоном.
     """
@@ -697,10 +716,11 @@ def live_record(seconds: float = 30, what: str = "", brand: str = "", module: st
         if time.monotonic() - start >= seconds:
             break
         time.sleep(max(0.0, period))
-    return _live_finish(rows, cols, label)
+    return _live_finish(rows, cols, label, sample)
 
 
-def _live_finish(rows: List[Tuple[float, Dict[str, object]]], cols: List[str], label: str) -> str:
+def _live_finish(rows: List[Tuple[float, Dict[str, object]]], cols: List[str], label: str,
+                 sample=None) -> str:
     """CSV для Excel и сводка мин / среднее / макс."""
     import csv
     import datetime as dt
@@ -724,6 +744,12 @@ def _live_finish(rows: List[Tuple[float, Dict[str, object]]], cols: List[str], l
         else:
             last = next((v.get(c) for _, v in reversed(rows) if v.get(c) is not None), None)
             lines.append(f"  {c}: {last if last is not None else 'нет ответа'}")
+    batch = getattr(sample, "batch", None)
+    speed = fastpoll.round_text(getattr(sample, "took", None), batch.requests if batch else 0)
+    if speed:
+        if batch is not None and batch.multi:
+            speed += "; блок отдаёт параметры пачкой - одним запросом"
+        lines.append(speed)
     return "\n".join(lines)
 
 
@@ -767,7 +793,7 @@ class LiveJob(Job):
                 self.reason = "time"
                 break
             self.pause(self.period)
-        self.text = _live_finish(self.rows, self.cols, self.label) if self.rows else \
+        self.text = _live_finish(self.rows, self.cols, self.label, self.sample) if self.rows else \
             "Ни один параметр не ответил - записывать нечего."
         if self.reason == "stop":
             self.text = "Запись остановлена по команде. " + self.text

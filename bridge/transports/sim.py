@@ -46,6 +46,7 @@ class SimEcu:
         self.s3 = s3
         self.last_seen = time.monotonic()
         self.slow_routines: Set[int] = set()     # отвечают 'подождите' (моторы крутятся)
+        self.multi_did = 8                       # сколько DID блок отдаёт одним запросом 22 (1 - по одному)
         self.req_id = req_id
         self.resp_id = resp_id
         self.dids = dict(dids or {})
@@ -186,12 +187,16 @@ class SimEcu:
                 self.unlocked = False
             return [bytes([0x50, sub, 0x00, 0x32, 0x01, 0xF4])]
         if sid == 0x22:
-            if len(req) != 3:
+            if len(req) < 3 or (len(req) - 1) % 2 or (len(req) - 1) // 2 > self.multi_did:
                 return neg(0x13)
-            did = (req[1] << 8) | req[2]
-            if did not in self.dids:
+            out = b"\x62"
+            for i in range(1, len(req), 2):      # несколько DID: в ответе по порядку, неподдержанные пропущены
+                did = (req[i] << 8) | req[i + 1]
+                if did in self.dids:
+                    out += req[i:i + 2] + self.dids[did]
+            if out == b"\x62":
                 return neg(0x31)
-            return [bytes([0x62, req[1], req[2]]) + self.dids[did]]
+            return [out]
         if sid == 0x19:
             if len(req) < 3 or req[1] != 0x02:
                 return neg(0x12)

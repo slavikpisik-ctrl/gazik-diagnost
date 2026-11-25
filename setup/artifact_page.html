@@ -141,10 +141,10 @@ code{font-family:Consolas,"Courier New",monospace;font-size:15px;background:var(
 </svg></div>
 
 <div class="get">
- <button id="dl" disabled>Скачать gazik-diagnost-1.16.0.zip</button>
+ <button id="dl" disabled>Скачать gazik-diagnost-1.17.0.zip</button>
  <span class="state" id="dlState">Подключаю скачивание…</span>
 </div>
-<p class="note" style="margin-top:10px">Версия 1.16.0, 5,5 МБ (с базами сигналов). Распаковать в «Документы\gazik-diagnost» и запустить SETUP.bat. Проверено на эмуляторе и на машинах: BMW E87, Hyundai Santa Fe 2.0 CRDi (Сканматик SM2 PRO по Bluetooth).</p>
+<p class="note" style="margin-top:10px">Версия 1.17.0, 5,5 МБ (с базами сигналов). Распаковать в «Документы\gazik-diagnost» и запустить SETUP.bat. Проверено на эмуляторе и на машинах: BMW E87, Hyundai Santa Fe 2.0 CRDi (Сканматик SM2 PRO по Bluetooth).</p>
 <nav class="nav" aria-label="Разделы">
  <a href="#install">Поставить</a><a href="#first">Первое подключение</a><a href="#say">Что сказать мне</a>
  <a href="#adapters">Адаптеры</a><a href="#can">Умеет</a><a href="#new">Что нового</a></nav>
@@ -197,6 +197,7 @@ code{font-family:Consolas,"Courier New",monospace;font-size:15px;background:var(
 <section class="band" id="new"><div class="wrap">
 <h2>Что нового в 1.15</h2>
 <ul>
+ <li>1.17.0 - живые данные быстрее: OBD по 6 параметров за запрос напрямую блоку мотора, UDS пачкой; в итоге - время круга. Ещё 7 выводов с форумов (Chery, Geely, Changan).</li>
  <li>1.16.0 - сервисные функции по записи сканера: ручник, регенерация сажевого (фоном до 40 мин), обучение дросселя, коды форсунок, сбросы - с условиями, проверкой результата и откатом записанных параметров.</li>
  <li>1.15.4 - знание с форумов: типичные болячки китайцев, Kia/Hyundai, VW и Lada из открытых источников - со ссылкой и пометкой «не проверено», пока не подтвердится на машине.</li>
  <li>1.15.3 - тесты исполнительных механизмов по записи сканера безопаснее: в конце мост всегда возвращает управление блоку, даже если связь оборвалась посреди; условия по умолчанию - зажигание, машина стоит, у механизмов никого.</li>
@@ -290,7 +291,7 @@ document.getElementById("pinsN").innerHTML = pins(38, 66, 92, 13.2, 4.2);
 
 /* скачивание: архив - вложение страницы, сохраняем через возможность downloads */
 const btn = document.getElementById("dl"), st = document.getElementById("dlState");
-const FILE = "gazik-diagnost-1.16.0.zip";
+const FILE = "gazik-diagnost-1.17.0.zip";
 const ZIP_URL = "/_blob/0ddf27ac25cffb2f373331bc28fb8900";             /* архив хранится как вложение страницы */
 let dl = null;
 const setState = t => { st.textContent = t; };
