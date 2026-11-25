@@ -468,9 +468,11 @@ def obd_scan() -> str:
         known = experience.known_text(experience.seen(session.home, vin, adapter=t.describe(), brand=folder))
         if known:
             lines.append(known)
-        notes = experience.brand_notes(session.home, folder) if has_dict else []
+        notes = experience.brand_notes(session.home, folder, limit=10000) if has_dict else []
         if notes:
-            lines.append(f"Выводы по марке из прошлых машин: {len(notes)} (garage(brand='{folder}')).")
+            web = sum(1 for n in notes if n.get("source"))
+            lines.append(f"Выводы по марке: {len(notes) - web} с машин, {web} из открытых источников "
+                         f"(garage(brand='{folder}', about='мотор или модель')).")
     if t.is_can:
         lines.append("Блоки, отвечающие на OBD: " + ", ".join(f"{e:03X}" for e in ecus))
     for cid, payload in _obd(t, b"\x01\x01"):
@@ -2480,7 +2482,8 @@ def next_step(symptoms: str = "") -> str:
     if brand:
         words = [w for w in (st.symptoms or "").split() if len(w) > 3]
         for w in words[:3] or [""]:
-            notes += [n["text"] for n in experience.brand_notes(session.home, brand, w, 3) if n["text"] not in notes]
+            notes += [experience.note_text(n) for n in experience.brand_notes(session.home, brand, w, 3)
+                      if experience.note_text(n) not in notes]
     codes: List[str] = []
     if session.journal_path is not None and session.journal_path.is_file():
         for line in session.journal_path.read_text(encoding="utf-8", errors="replace").splitlines():
@@ -2503,21 +2506,25 @@ def next_step(symptoms: str = "") -> str:
 
 @server.tool(annotations=LOCAL_WRITE)
 @_safe(lock=False)
-def case_note(text: str, brand: str = "", about: str = "", general: bool = False) -> str:
+def case_note(text: str, brand: str = "", about: str = "", general: bool = False, source: str = "") -> str:
     """Записать вывод по машине, чтобы мост учился с каждой машиной: что нашли, что помогло,
     чем кончилось («была забита обратка 3-й форсунки, после замены едет»). Пишется к машине
     на связи (по VIN). general=True и brand - ещё и в общие выводы марки (без VIN), about - мотор
-    или блок ('D4EA', 'EDC15C7', 'FRM'): на следующей такой машине мост покажет эти выводы."""
+    или блок ('D4EA', 'EDC15C7', 'FRM'): на следующей такой машине мост покажет эти выводы.
+    source - ссылка, если вывод взят с форума / из бортжурнала / статьи, а не с машины: такой вывод
+    пишется только в выводы марки (general=True) и показывается с пометкой «не проверено»."""
     from . import experience
     out = []
-    if session.vin:
+    if source.strip():
+        general = True
+    if session.vin and not source.strip():
         experience.note(session.home, session.vin, text)
         experience.close_case(session.home, session.vin, text)
         out.append(f"к машине {session.vin}")
     if general:
         if not brand.strip():
             raise ToolError("для общего вывода укажи brand (ключ словаря марки)")
-        experience.brand_note(session.home, brand, text, about)
+        experience.brand_note(session.home, brand, text, about, source)
         out.append(f"в выводы марки {brand}" + (f" ({about})" if about else ""))
     if not out:
         raise ToolError("машина не опознана (VIN неизвестен): укажи brand и general=True - запишу в выводы марки")
@@ -2544,7 +2551,8 @@ def garage(brand: str = "", about: str = "") -> str:
         notes = experience.brand_notes(session.home, brand, about, 15)
         if notes:
             lines.append(f"Выводы по марке {brand}:")
-            lines += [f"  {n['t']} {('[' + n['about'] + '] ') if n.get('about') else ''}{n['text']}" for n in notes]
+            lines += [f"  {n['t']} {('[' + n['about'] + '] ') if n.get('about') else ''}{experience.note_text(n)}"
+                      for n in notes]
     return "\n".join(lines) or "Опыта пока нет: он копится с каждой машиной (case_note - записать вывод)."
 
 

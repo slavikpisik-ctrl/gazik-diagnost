@@ -141,10 +141,10 @@ code{font-family:Consolas,"Courier New",monospace;font-size:15px;background:var(
 </svg></div>
 
 <div class="get">
- <button id="dl" disabled>Скачать gazik-diagnost-1.15.3.zip</button>
+ <button id="dl" disabled>Скачать gazik-diagnost-1.15.4.zip</button>
  <span class="state" id="dlState">Подключаю скачивание…</span>
 </div>
-<p class="note" style="margin-top:10px">Версия 1.15.3, 5,3 МБ (с базами сигналов). Распаковать в «Документы\gazik-diagnost» и запустить SETUP.bat. Проверено на эмуляторе и на машинах: BMW E87, Hyundai Santa Fe 2.0 CRDi (Сканматик SM2 PRO по Bluetooth).</p>
+<p class="note" style="margin-top:10px">Версия 1.15.4, 5,3 МБ (с базами сигналов). Распаковать в «Документы\gazik-diagnost» и запустить SETUP.bat. Проверено на эмуляторе и на машинах: BMW E87, Hyundai Santa Fe 2.0 CRDi (Сканматик SM2 PRO по Bluetooth).</p>
 <nav class="nav" aria-label="Разделы">
  <a href="#install">Поставить</a><a href="#first">Первое подключение</a><a href="#say">Что сказать мне</a>
  <a href="#adapters">Адаптеры</a><a href="#can">Умеет</a><a href="#new">Что нового</a></nav>
@@ -197,6 +197,7 @@ code{font-family:Consolas,"Courier New",monospace;font-size:15px;background:var(
 <section class="band" id="new"><div class="wrap">
 <h2>Что нового в 1.15</h2>
 <ul>
+ <li>1.15.4 - знание с форумов: типичные болячки китайцев, Kia/Hyundai, VW и Lada из открытых источников - со ссылкой и пометкой «не проверено», пока не подтвердится на машине.</li>
  <li>1.15.3 - тесты исполнительных механизмов по записи сканера безопаснее: в конце мост всегда возвращает управление блоку, даже если связь оборвалась посреди; условия по умолчанию - зажигание, машина стоит, у механизмов никого.</li>
  <li>1.15.2 - сам начинает работу: подключился к машине - полная проверка уже идёт фоном, пока ты говоришь жалобу. Плюс база шины BMW E8x/E9x (335 кадров).</li>
  <li>1.15.1 - похожие случаи: мост запоминает жалобу и коды, а итог - со слов диагноста («что помогло»). На следующей машине с похожей жалобой подскажет, что тогда помогло.</li>
@@ -288,7 +289,7 @@ document.getElementById("pinsN").innerHTML = pins(38, 66, 92, 13.2, 4.2);
 
 /* скачивание: архив - вложение страницы, сохраняем через возможность downloads */
 const btn = document.getElementById("dl"), st = document.getElementById("dlState");
-const FILE = "gazik-diagnost-1.15.3.zip";
+const FILE = "gazik-diagnost-1.15.4.zip";
 const ZIP_URL = "/_blob/a93e428dfcc634e64a0e94d7a20b7006";             /* архив хранится как вложение страницы */
 let dl = null;
 const setState = t => { st.textContent = t; };

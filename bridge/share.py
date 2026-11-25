@@ -24,7 +24,7 @@ from typing import Dict, List, Optional
 from . import __version__
 
 VIN_RE = re.compile(r"\b[A-HJ-NPR-Z0-9]{17}\b")
-PHONE_RE = re.compile(r"(?:\+7|8)[\s\-(]*\d{3}[\s\-)]*\d{3}[\s\-]*\d{2}[\s\-]*\d{2}")
+PHONE_RE = re.compile(r"(?<![\w/])(?:\+7|8)[\s\-(]*\d{3}[\s\-)]*\d{3}[\s\-]*\d{2}[\s\-]*\d{2}(?!\d)")
 
 
 def folder(home: Path) -> Path:

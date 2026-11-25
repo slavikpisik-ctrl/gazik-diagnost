@@ -77,13 +77,24 @@ def note(home: Path, vin: str, text: str) -> None:
     save(home, rec)
 
 
-def brand_note(home: Path, brand: str, text: str, about: str = "") -> Path:
+def brand_note(home: Path, brand: str, text: str, about: str = "", source: str = "") -> Path:
+    """Общий вывод по марке. source - ссылка, если вывод не с машины, а из открытых источников
+    (форум, бортжурнал, статья): такие выводы помечаются «не проверено», пока не подтвердятся."""
     p = home / "brands" / brand.strip().lower() / "learned" / "notes.jsonl"
     p.parent.mkdir(parents=True, exist_ok=True)
+    rec = {"t": time.strftime("%Y-%m-%d"), "about": about.strip(), "text": text.strip()}
+    if source.strip():
+        rec["source"] = source.strip()
     with p.open("a", encoding="utf-8") as fh:
-        fh.write(json.dumps({"t": time.strftime("%Y-%m-%d"), "about": about.strip(), "text": text.strip()},
-                            ensure_ascii=False) + "\n")
+        fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
     return p
+
+
+def note_text(n: Dict) -> str:
+    """Текст вывода для показа: выводы из открытых источников - с пометкой и ссылкой."""
+    if n.get("source"):
+        return f"{n.get('text', '')} (из открытых источников, не проверено: {n['source']})"
+    return n.get("text", "")
 
 
 def brand_notes(home: Path, brand: str, about: str = "", limit: int = 10) -> List[Dict]:

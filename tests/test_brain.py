@@ -61,3 +61,26 @@ def test_connect_starts_full_check_itself(s):
         res = s.job_status(wait_seconds=50)
     assert "VIN" in res, res
     assert "Полная проверка пошла сама" not in s.connect("sim", "misfire")   # эмулятор по умолчанию - нет
+
+
+def test_web_knowledge_marked_unverified(s, home):
+    from bridge import experience
+    out = s.case_note("плавают обороты и запах выхлопа - трещина выпускного коллектора", brand="sim",
+                      about="G4FC", source="https://example.org/forum/1")
+    assert "в выводы марки sim" in out and "к машине" not in out
+    g = s.garage(brand="sim", about="G4FC")
+    assert "не проверено: https://example.org/forum/1" in g, g
+    s.connect("sim", "leak")
+    scan = s.obd_scan()
+    assert "1 из открытых источников" in scan, scan
+    s.diagnose("плавают обороты на холостом", "idle")
+    nxt = s.next_step()
+    assert "трещина выпускного коллектора" in nxt and "не проверено" in nxt, nxt
+    assert experience.load(home, s.session.vin).get("notes", []) == []
+
+
+def test_scrub_keeps_links():
+    from bridge.share import scrub
+    url = "https://www.drive2.ru/r/volkswagen/polo_sedan/485259287510122824/"
+    assert scrub(url) == url
+    assert scrub("хозяин 8 912 345-67-89") == "хозяин [телефон]"
