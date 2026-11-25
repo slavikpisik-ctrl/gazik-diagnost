@@ -193,7 +193,8 @@ class SimEcu:
             for i in range(1, len(req), 2):      # несколько DID: в ответе по порядку, неподдержанные пропущены
                 did = (req[i] << 8) | req[i + 1]
                 if did in self.dids:
-                    out += req[i:i + 2] + self.dids[did]
+                    val = self.dids[did]
+                    out += req[i:i + 2] + (val() if callable(val) else val)
             if out == b"\x62":
                 return neg(0x31)
             return [out]
@@ -510,6 +511,7 @@ def demo_car() -> SimCar:
     """Выдуманная машина марки 'sim'."""
     engine = _engine(SIM_VIN, b"SIM-ENG-001", b"SIM ENGINE 1.6T")
     engine.routines[DPF_RID_REGEN] = _dpf_regen
+    engine.dids.update({0x0110: b"\x0C\x80", 0x0111: b"\x82", 0x0112: b"\xA5\x3D", 0x0114: b"\x00"})
     for i, did in enumerate(INJ_DIDS):
         engine.dids[did] = bytes([0x11 * (i + 1)] * 3)
         engine.writable.add(did)
@@ -699,6 +701,25 @@ def drive_profile(car: "SimCar") -> None:
     eng.obd_pids[0x10] = lambda: int((3.0 + 6.5 * share()) * 100).to_bytes(2, "big")
     for pid in (0x06, 0x07, 0x0B, 0x04):
         eng.obd_pids[pid] = byte(pid)
+
+
+def hunt_profile(car: "SimCar") -> None:
+    """«Человек» для param_hunt: обороты как в тесте смеси (ХХ - 2500 - ХХ), а у блока мотора -
+    свои DID с теми же величинами в своём масштабе (как у настоящих блоков):
+      0110 - обороты, слово, 0,25 об/мин на единицу; 0112 - [константа, нагрузка как PID 04];
+      0114 - счётчик (меняется, но ни с чем не совпадает); 0111 - ОЖ +40 (на ХХ не меняется)."""
+    drive_profile(car)
+    eng = car.ecu("engine")
+    tick = {"n": 0}
+
+    def counter() -> bytes:
+        tick["n"] = (tick["n"] + 37) % 256
+        return bytes([tick["n"]])
+
+    eng.dids[0x0110] = lambda: eng.obd_pids[0x0C]()
+    eng.dids[0x0111] = lambda: bytes([eng.obd_pids[0x05][0]])
+    eng.dids[0x0112] = lambda: b"\xA5" + eng.obd_pids[0x04]()
+    eng.dids[0x0114] = counter
 
 
 def misfire_profile(car: "SimCar") -> None:
@@ -1054,6 +1075,9 @@ class SimTransport(RawCanTransport):
 
     def simulate_misfire_driver(self) -> None:
         misfire_profile(self.car)
+
+    def simulate_hunt_driver(self) -> None:
+        hunt_profile(self.car)
 
     def capture(self, stop: threading.Event, on_frame: FrameSink) -> None:
         mark, t0 = len(self.car.bus_log), self.car.clock

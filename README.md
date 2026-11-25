@@ -44,6 +44,9 @@ The user interface and the AI's answers are in Russian.
   next: the cheapest test that best separates the leading causes.
 - **Experience:** the bridge remembers every car (how it connected, what modules support, conclusions)
   and gets faster with each connection; shared conclusions per make and engine.
+- **Parameter auto-discovery:** on an unknown car the bridge scans which data identifiers a module
+  answers and, by matching them against OBD while idling and revving, finds RPM, load, temperatures
+  with their scale - as a "(?)" draft, read-only.
 - **Forum knowledge:** typical faults of models and engines from open sources (enthusiast forums, owner
   logbooks, mechanics' write-ups) - paraphrased, with a link, marked "unverified" until confirmed on a car.
 - **Shared experience base:** users who opt in share anonymised experience, so the base grows from all

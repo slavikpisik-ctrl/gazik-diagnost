@@ -108,6 +108,9 @@ blocked inside the bridge.
 Живые данные с названиями: `capture_start`, человек держит на своём сканере экран параметров и
 меняет режим (ХХ - газ), `capture_stop`, `capture_learn(name, brand)`, потом
 `learn_label(name, brand, request, title, shown)` по 2-3 числам с экрана сканера.
+Сканера нет - автопоиск, только чтение: `param_scan(brand, module)` (перебор DID/LID, фоном), потом
+`param_hunt(brand, module)`, пока мастер даёт ХХ - 2500 - ХХ: найденное по совпадению с OBD - в
+словарь с «(?)», сверить и назвать `learn_label`.
 
 ## Инструменты ({count}; в профиле lite - {lite})
 Опасные (меняют машину, есть только в профиле full): {danger}.

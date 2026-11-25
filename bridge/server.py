@@ -879,6 +879,224 @@ class _EngineReader:
         return out
 
 
+class ScanJob(Job):
+    """Перебор идентификаторов блока (только чтение) - фоном: тысячи запросов."""
+    kind = "scan"
+
+    def __init__(self, t, m, tx, rx, ids, kwp, brand) -> None:
+        super().__init__()
+        self.t, self.m, self.tx, self.rx, self.ids, self.kwp, self.brand = t, m, tx, rx, ids, kwp, brand
+        self.title = f"перебор {'LID' if kwp else 'DID'} блока {m.label}"
+        self.now = "начало"
+        self.text = ""
+
+    def run(self) -> None:
+        from . import hunt
+        with session.io:
+            res = hunt.scan(lambda req: self.t.request(self.tx, self.rx, req, 0.5), self.ids, self.kwp,
+                            self.stop_event.is_set, lambda text: setattr(self, "now", text))
+        res.update({"t": time.strftime("%Y-%m-%d %H:%M"), "module": self.m.key, "kwp": self.kwp})
+        path = hunt.scan_path(session.home, self.brand, self.m.tx)
+        old = {}
+        if path.is_file():
+            try:
+                old = json.loads(path.read_text(encoding="utf-8")).get("found", {})
+            except (OSError, ValueError):
+                old = {}
+        res["found"] = {**old, **res["found"]}         # прошлые переборы других диапазонов не теряем
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(res, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+        n = len(res["found"])
+        lines = [f"Перебор {self.m.label}: спросил {res['asked']}, отвечают {n}"
+                 + (f" ({res['stopped']})" if res["stopped"] else "") + "."]
+        if res["locked"]:
+            lines.append(f"Закрыты доступом или условиями ({len(res['locked'])}): "
+                         + ", ".join(res["locked"][:12]) + (" ..." if len(res["locked"]) > 12 else "")
+                         + " - не трогаем.")
+        if n:
+            sample = ", ".join(f"{k} ({len(v.split())} б)" for k, v in list(res["found"].items())[:15])
+            lines.append(f"Примеры: {sample}{' ...' if n > 15 else ''}")
+            lines.append(f"Дальше: param_hunt(brand='{self.brand}', module='{self.m.key}') - запись вместе "
+                         "с OBD, пока мотор на ХХ - плавно 2500 - ХХ (и ещё раз на прогреве).")
+        lines.append(f"Сохранено: {path.relative_to(session.home)}")
+        self.text = "\n".join(lines)
+        self.reason = "готово"
+        self.events.append(self.reason)
+
+    def progress(self) -> str:
+        return f"{self.title}: {self.now}, идёт {mmss(time.time() - self.started)}. Остановить - job_status(stop=True)."
+
+    def result(self) -> str:
+        return self.text or f"{self.title}: закончился ({self.reason})"
+
+
+@server.tool(annotations=READ)
+@_safe
+def param_scan(brand: str, module: str, ranges: str = "") -> str:
+    """Автопоиск параметров, шаг 1: перебрать, какие идентификаторы данных отдаёт блок
+    (UDS 22 DID, на K-line - KWP 21 LID). Только чтение, фоном (тысячи запросов, минуты):
+    итог - job_status. Зажигание включено (мотор можно завести).
+    ranges: '0100-04FF, F400-F4FF' (hex); пусто - типичные диапазоны живых данных
+    (UDS: F400-F4FF, 0100-04FF, 1000-11FF, 2000-21FF, D000-D1FF, E000-E1FF; KWP: 01-FE).
+    Закрытые доступом (7F 33) только отмечает. Результат - brands/<марка>/learned/live/scan_<блок>.json.
+    """
+    from . import hunt
+    t = session.need()
+    if _tp20(t):
+        raise ToolError("в режиме TP2.0 (старые VAG) перебор пока не делается - группы 001-255 читает live_record")
+    _no_job_running()
+    table = session.table(brand)
+    table.apply(t)
+    m = table.find(module)
+    tx, rx = _target(t, m)
+    kwp = _kline(t)
+    try:
+        ids = hunt.parse_ranges(ranges, kwp)
+    except ValueError as exc:
+        raise ToolError(str(exc)) from None
+    job = ScanJob(t, m, tx, rx, ids, kwp, brand)
+    session.job = job
+    job.start()
+    return (f"Перебор {len(ids)} идентификаторов блока {m.label} пошёл фоном (только чтение). "
+            "Ход и итог - job_status(wait_seconds=50).")
+
+
+@server.tool(annotations=LOCAL_WRITE)
+@_safe
+def param_hunt(brand: str, module: str, seconds: float = 45, what: str = "", fresh: bool = False) -> str:
+    """Автопоиск параметров, шаг 2: писать найденные param_scan идентификаторы вместе с опорными
+    величинами (OBD блока мотора: обороты, скорость, ОЖ, впуск, нагрузка, ДАД, дроссель, ДМРВ,
+    напряжение; и уже изученные параметры этого блока) и сопоставить: какое поле ответа ходит
+    вместе с какой величиной и с каким масштабом. Найденное - черновик в словарь марки с
+    пометкой «(?)» (live_record потом пишет их с названием). Только чтение.
+    ПЕРЕД вызовом скажи мастеру: мотор на ХХ, через ~15 с плавно поднять до 2500 и подержать
+    ~20 с, потом отпустить. Повторный вызов добавляет круги к прошлым (на прогреве найдутся
+    температуры, в движении - скорость); fresh=True - начать заново.
+    seconds: до 50 (вызов обрывается на ~60 с). what: свои идентификаторы ('0110,0112');
+    пусто - найденные перебором (до 80, короткие ответы).
+    """
+    from . import hunt, learn
+    t = session.need()
+    if _tp20(t):
+        raise ToolError("в режиме TP2.0 (старые VAG) автопоиск пока не делается")
+    table = session.table(brand)
+    table.apply(t)
+    m = table.find(module)
+    tx, rx = _target(t, m)
+    kwp = _kline(t)
+    scan_file = hunt.scan_path(session.home, brand, m.tx)
+    found = {}
+    if scan_file.is_file():
+        try:
+            found = json.loads(scan_file.read_text(encoding="utf-8")).get("found", {})
+        except (OSError, ValueError):
+            found = {}
+    if not found and not what.strip():
+        raise ToolError(f"сначала param_scan(brand='{brand}', module='{m.key}') - перебор идентификаторов "
+                        "(или укажи what)")
+    keys = hunt.pick_keys(found or {("21 01" if kwp else "22 0000"): ""}, what) if what.strip() \
+        else hunt.pick_keys(found)
+    seconds = max(5.0, min(float(seconds), 50.0))
+    clock = getattr(t, "sim_clock", time.monotonic)
+    pause = getattr(t, "sim_sleep", time.sleep)
+    driver = getattr(t, "simulate_hunt_driver", None)
+    if driver is not None:
+        driver()
+    ask = lambda req: t.request(tx, rx, req, 1.0)                    # noqa: E731
+    reader = None
+    if t.is_can:
+        try:
+            reader = _EngineReader(t)
+        except (ToolError, TransportError):
+            reader = None
+    ref_pids = [p for p in hunt.REF_PIDS if reader is not None and p in reader.supported]
+    taught = {}                                          # уже изученные параметры блока - тоже опора
+    for key in keys:
+        for sp in learn.params_for(session.home, brand, m.tx, key):
+            if "(?)" not in sp.get("name", ""):
+                taught.setdefault(key, []).append(sp)
+    uds_ids = [int(k.split()[1], 16) for k in keys if k.startswith("22 ")]
+    batch = fastpoll.DidBatch(ask, uds_ids) if uds_ids else None
+    path = hunt.rounds_path(session.home, brand, m.tx)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if fresh and path.exists():
+        path.unlink()
+    took: List[float] = []
+    t0 = clock()
+    n = 0
+    with path.open("a", encoding="utf-8") as fh:
+        while clock() - t0 < seconds:
+            r0 = time.monotonic()
+            d: Dict[str, str] = {}
+            if batch is not None:
+                for did, data in batch.read().items():
+                    if data is not None:
+                        d[f"22 {did:04X}"] = data.hex()
+            for key in keys:
+                if key.startswith("21 "):
+                    try:
+                        resp = ask(hunt.request_of(key))
+                    except (NoResponse, TransportError):
+                        continue
+                    if resp[:2] == bytes([0x61, int(key.split()[1], 16)]):
+                        d[key] = resp[2:].hex()
+            ref: Dict[str, float] = {}
+            if ref_pids:
+                for pid, data in reader.read(ref_pids).items():
+                    dec = obd2.decode_pid(pid, data)
+                    if dec is not None and isinstance(dec[1], (int, float)):
+                        ref[f"{dec[0]}|{dec[2] or ''}"] = float(dec[1])
+            for key, specs in taught.items():
+                if key in d:
+                    for sp in specs:
+                        v = learn.value(sp, bytes.fromhex(d[key]))
+                        if v is not None:
+                            ref[f"{sp['name']}|{sp.get('unit', '')}"] = v
+            fh.write(json.dumps({"t": round(clock(), 3), "d": d, "ref": ref}, ensure_ascii=False) + "\n")
+            n += 1
+            took.append(time.monotonic() - r0)
+            pause(0.2)
+    rounds = hunt.load_rounds(path)
+    hits, unmatched, moving = hunt.analyse(rounds)
+    lines = [f"АВТОПОИСК: блок {m.label}, кругов сейчас {n}, всего по блоку {len(rounds)}; "
+             f"идентификаторов {len(keys)}. {fastpoll.round_text(took)}"]
+    if moving:
+        lines.append("Опорные, что менялись: " + "; ".join(
+            f"{hunt.ref_name_unit(k)[0]} {lo:g}..{hi:g}" for k, (lo, hi) in moving.items()))
+    else:
+        lines.append("Опорные величины не менялись: сопоставлять не с чем. Нужен режим: ХХ - 2500 - ХХ, "
+                     "прогрев, движение." + ("" if ref_pids or taught else
+                                              " На этой линии нет OBD - назови 1-2 параметра по сканеру (learn_label)."))
+    saved = 0
+    if hits:
+        lines.append(f"Нашёл (корреляция ≥ {hunt.MIN_R}, черновик в словарь марки с «(?)»):")
+        for h in hits:
+            name, unit = hunt.ref_name_unit(h["ref"])
+            also = f" [или: {', '.join(hunt.ref_name_unit(a)[0] for a in h['also'])}]" if h.get("also") else ""
+            off = f" {h['offset']:+g}" if h["offset"] else ""
+            lines.append(f"  {h['req']} поле {h['pos']}:{h['size']}{'s' if h['signed'] else ''} = {name} (?)"
+                         f"{', ' + unit if unit else ''}: x{h['scale']:g}{off}, r={h['r']:.3f}{also}")
+            exists = [sp for sp in learn.params_for(session.home, brand, m.tx, h["req"])
+                      if sp["pos"] == h["pos"] and sp["size"] == h["size"] and "(?)" not in sp.get("name", "")]
+            if exists:
+                continue                                     # человек уже назвал - не трогаем
+            learn.save_param(session.home, brand, m.tx, h["req"], {
+                "pos": h["pos"], "size": h["size"], "signed": h["signed"], "scale": h["scale"],
+                "offset": h["offset"], "name": f"{name} (?)", "unit": unit, "source": "param_hunt",
+                "r": h["r"]})
+            saved += 1
+    if unmatched:
+        lines.append(f"Меняются, но ни с чем не совпали ({len(unmatched)}): " + "; ".join(unmatched[:10])
+                     + (" ..." if len(unmatched) > 10 else "")
+                     + " - это то, чего нет в OBD (давление рампы, фазы, коррекции...): сверить со сканером.")
+    if saved:
+        lines.append(f"В словарь марки {brand} записано {saved} с «(?)». Проверь: live_record(brand='{brand}', "
+                     f"module='{m.key}', what='...') и сравни с приборкой/сканером; верное - learn_label с настоящим "
+                     "названием.")
+    lines.append(f"Круги: {path.relative_to(session.home)} (fresh=True - начать заново).")
+    return "\n".join(lines)
+
+
 @server.tool(annotations=READ)
 @_safe
 def battery_test(max_seconds: float = 45, run_seconds: float = 8, load_after: float = 0) -> str:
