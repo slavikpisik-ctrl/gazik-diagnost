@@ -250,13 +250,18 @@ def run(proc: Procedure, table: BrandTable, transport: Transport,
             sleep(st.wait)
         return True
 
-    for n, st in enumerate(proc.steps, 1):
-        if not one(str(n), st):
-            ok = False
-            lines.append(f"  ОСТАНОВЛЕНО на шаге {n}, следующие шаги не выполнялись.")
-            break
-    for n, st in enumerate(proc.final, 1):
-        one(f"в конце {n}", st)
+    try:
+        for n, st in enumerate(proc.steps, 1):
+            if not one(str(n), st):
+                ok = False
+                lines.append(f"  ОСТАНОВЛЕНО на шаге {n}, следующие шаги не выполнялись.")
+                break
+    finally:                                   # вернуть блоку управление и сессию - при любом исходе
+        for n, st in enumerate(proc.final, 1):
+            try:
+                one(f"в конце {n}", st)
+            except Exception as exc:           # noqa: BLE001 - завершающие шаги не должны рваться
+                lines.append(f"  в конце {n}: ошибка {exc}")
 
     head = f"{'ГОТОВО' if ok else 'НЕ ВЫШЛО'}: {proc.title}"
     if ok and proc.status == "learned":
@@ -320,6 +325,35 @@ def draft_from_capture(decoded: Decoded, table: Optional[BrandTable], module: Op
         wait = min(round(gap * 2) / 2, 15.0) if gap > 1.5 else 0.0
         steps.append(Step(e.request, expect, describe_request(e.request), wait))
     final: List[Step] = []
+    conditions: List[str] = []
+    released = set()
+    for st in steps:                                   # управление возвращено самим сканером?
+        if st.send[:1] == b"\x2F" and len(st.send) >= 4 and st.send[3] == 0x00:
+            released.add(("2F", st.send[1:3]))
+        if st.send[:1] == b"\x30" and len(st.send) >= 3 and st.send[2] == 0x00:
+            released.add(("30", st.send[1:2]))
+    held = []
+    for st in steps:
+        if st.send[:1] == b"\x2F" and len(st.send) >= 4 and st.send[3] != 0x00:
+            key = ("2F", st.send[1:3])
+            if key not in released and key not in held:
+                held.append(key)
+        if st.send[:1] == b"\x30" and len(st.send) >= 3 and st.send[2] not in (0x00, 0x01):
+            key = ("30", st.send[1:2])
+            if key not in released and key not in held:
+                held.append(key)
+    for svc, ident in held:                            # исполнительный механизм - всегда вернуть блоку
+        if svc == "2F":
+            final.append(Step(b"\x2F" + ident + b"\x00", b"\x6F" + ident, "вернуть управление блоку"))
+        else:
+            final.append(Step(b"\x30" + ident + b"\x00", b"\x70" + ident, "вернуть управление блоку"))
+    if any(s.send[:1] in (b"\x2F", b"\x30", b"\x31") for s in steps):
+        conditions = ["Зажигание включено, напряжение не ниже 12 В (лучше с зарядным)",
+                      "Машина стоит: P / нейтраль, ручник, колёса не крутятся",
+                      "У механизмов, которые будут двигаться (вентилятор, клапаны, суппорты), никого нет"]
+        if any(s.send[:1] in (b"\x2F", b"\x30") for s in steps):
+            title = title or "Тест исполнительного механизма"
+            notes.append("тест исполнительного механизма: в конце управление всегда возвращается блоку")
     if any(s.send[:1] == b"\x10" and len(s.send) > 1 and s.send[1] & 0x7F != 0x01 for s in steps):
         final.append(Step(b"\x10\x01", b"\x50\x01", "вернуть блок в обычную сессию"))
     if blocked and not steps:
@@ -327,5 +361,5 @@ def draft_from_capture(decoded: Decoded, table: Optional[BrandTable], module: Op
                  if e.risk != Risk.READ][:50]
     key = module.key if module.key != "custom" else f"{module.tx:03X}:{module.rx:03X}"
     return Procedure(name=safe_name(name), title=title or name, module=key, status="learned",
-                     source=source, conditions=[], steps=steps, final=final,
+                     source=source, conditions=conditions, steps=steps, final=final,
                      notes="; ".join(notes), blocked=blocked)
