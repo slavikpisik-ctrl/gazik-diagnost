@@ -34,7 +34,10 @@ The user interface and the AI's answers are in Russian.
 - **Live data logging** to CSV (opens in Excel), including background logging over a whole drive.
 - **Learning from your scan tool:** the bridge listens to the bus while your scanner (Scanmatik, a
   dealer tool) shows live data or performs a service function. Afterwards it can do the same itself:
-  named and scaled parameters, and one-command procedures.
+  named and scaled parameters, and one-command procedures. It recognises the kind of function (parking
+  brake, DPF regeneration, throttle learning, injector codes, adaptation / service reset) and sets the
+  conditions; long ones run in the background; the result is checked against the scanner's; before
+  writing a parameter the old value is saved (undo).
 - **Signal databases:** the open OBDb database (400+ models, 170k parameters: odometer, tyres, gearbox,
   battery, climate...), so the bridge knows what to ask each module of a given model; opendbc for bus frames.
 - **Smart next step:** after each analysis and test the bridge re-scores the causes and says what to do

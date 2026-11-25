@@ -2819,7 +2819,7 @@ def procedure_check(brand: str, name: str) -> str:
 @server.tool(annotations=LOCAL_WRITE)
 @_safe
 def procedure_draft(capture: str, brand: str, name: str, title: str,
-                    module: str = "") -> str:
+                    module: str = "", kind: str = "") -> str:
     """Собрать черновик процедуры из записи шины: все действия сканера над одним
     блоком, по порядку, с ожидаемыми ответами и паузами. В машину ничего не шлёт,
     пишет файл brands/<марка>/learned/<name>.json со статусом 'learned'.
@@ -2827,6 +2827,10 @@ def procedure_draft(capture: str, brand: str, name: str, title: str,
     capture: имя записи (capture_list). module: ключ блока; пусто - тот блок,
     над которым сканер сделал больше всего действий.
     name: имя файла латиницей ('epb_open'); title: что делает процедура по-русски.
+    kind: вид сервисной функции - epb (ручник: развести / свести), dpf (регенерация сажевого),
+    throttle (обучение дросселя / ХХ), injector (коды форсунок), adapt_reset, service_reset;
+    пусто - по названию. От вида - условия и подсказки. Опрос результата сканером (31 03)
+    мост сворачивает в «ждать результата», чтения после действия - в проверку результата.
     """
     path = session.home / "logs" / "captures" / (capture_name(capture) + ".log")
     if not path.is_file():
@@ -2836,7 +2840,7 @@ def procedure_draft(capture: str, brand: str, name: str, title: str,
     target = table.find(module) if module.strip() else None
     source = f"logs/captures/{path.name}" + (f" ({meta['note']})" if meta.get("note") else "")
     proc = procs.draft_from_capture(decode_frames(frames, table), table, target,
-                                    name, title, source)
+                                    name, title, source, kind)
     saved = procs.save(session.home, brand, proc)
     bad = procs.problems(proc, table)
     tail = ("\nВНИМАНИЕ, выполнять нельзя:\n  " + "\n  ".join(bad)) if bad else (
@@ -2846,14 +2850,69 @@ def procedure_draft(capture: str, brand: str, name: str, title: str,
             + procs.plan_text(proc, table) + tail)
 
 
+class ProcedureJob(Job):
+    """Долгая процедура (регенерация сажевого и т.п.) - фоном, чтобы вызов не оборвался."""
+    kind = "procedure"
+
+    def __init__(self, proc, table, t, values, backup, brand, after) -> None:
+        super().__init__()
+        self.proc, self.table, self.t = proc, table, t
+        self.values, self.backup, self.brand, self.after = values, backup, brand, after
+        self.title = f"процедура «{proc.title}»"
+        self.now = "начало"
+        self.report = ""
+
+    def _sleep(self, seconds: float) -> None:
+        session.keepalive.sleep(seconds)
+
+    def _progress(self, text: str) -> None:
+        self.now = text
+
+    def run(self) -> None:
+        with session.io:
+            ok, rep = procs.run(self.proc, self.table, self.t, sleep=self._sleep, values=self.values,
+                                backup=self.backup, brand=self.brand,
+                                should_stop=self.stop_event.is_set, progress=self._progress)
+            self.report = rep + self.after(ok)
+        self.reason = "готово" if ok else "не вышло"
+        self.events.append(self.reason)
+
+    def progress(self) -> str:
+        return (f"{self.title}: идёт {mmss(time.time() - self.started)} - {self.now}. "
+                "Остановить - job_status(stop=True): завершающие шаги (вернуть блок) выполнятся.")
+
+    def result(self) -> str:
+        return self.report or f"{self.title}: закончилась ({self.reason})"
+
+
+def _after_procedure(t, table, proc):
+    """Что сказать после процедуры: ошибки блока и напряжение."""
+    def after(ok: bool) -> str:
+        extra = ""
+        try:
+            m = table.find(proc.module)
+            res = _dtcs_of(t, m, 0x0D, 3.0)
+            if res:
+                extra = f"\nОшибки блока {m.label} после процедуры: {res}"
+        except Exception:                      # noqa: BLE001 - отчёт важнее
+            pass
+        return extra + "\n" + _volts(t)
+    return after
+
+
 @server.tool(annotations=DANGER, meta=ASK_HUMAN)
 @_safe
-def procedure_run(brand: str, name: str, reason: str) -> str:
+def procedure_run(brand: str, name: str, reason: str, values: str = "") -> str:
     """ОПАСНО: выполнить процедуру марки (сервисную функцию) целиком, одним вызовом.
     Меняет состояние машины: только по просьбе человека и после procedure_check.
 
     reason: что произойдёт с машиной простыми словами (увидит человек в окне
     подтверждения, попадёт в журнал).
+    values: новые значения записей, если процедура их просит (коды форсунок):
+    'DID=байты; DID=байты', например '0300=AA BB CC; 0301=...' - только со слов человека.
+    Перед каждой записью мост сохраняет прежнее значение (откат - procedure_undo).
+    Долгая процедура (опрос результата дольше 40 с) идёт фоном: итог - job_status.
+    После процедуры мост читает ошибки этого блока.
     """
     t = session.need()
     if _tp20(t):
@@ -2862,10 +2921,62 @@ def procedure_run(brand: str, name: str, reason: str) -> str:
         raise ToolError("нужно поле reason: что произойдёт с машиной")
     table = session.table(brand)
     proc = procs.load(session.home, brand, name)
+    vals = procs.parse_values(values)
+    backup = session.home / "logs" / "backups" / f"{time.strftime('%Y%m%d_%H%M%S')}_{proc.name}.json"
     session.write_journal({"t": time.time(), "kind": "danger", "tool": "procedure_run",
-                           "brand": brand, "procedure": proc.name, "reason": reason})
-    ok, report = procs.run(proc, table, t, sleep=session.keepalive.sleep)
-    return report + "\n" + _volts(t)
+                           "brand": brand, "procedure": proc.name, "reason": reason,
+                           "values": sorted(vals)})
+    after = _after_procedure(t, table, proc)
+    if proc.longest > procs.LONG_RUN:
+        _no_job_running()
+        job = ProcedureJob(proc, table, t, vals, backup, brand, after)
+        session.job = job
+        job.start()
+        return (f"Процедура «{proc.title}» пошла фоном: может идти до {proc.longest / 60:.0f} мин. "
+                "Ход и итог - job_status(wait_seconds=50). Человеку: не глушить, у машины не "
+                "оставлять без присмотра; остановить можно - job_status(stop=True).")
+    ok, report = procs.run(proc, table, t, sleep=session.keepalive.sleep, values=vals,
+                           backup=backup, brand=brand)
+    return report + after(ok)
+
+
+@server.tool(annotations=DANGER, meta=ASK_HUMAN)
+@_safe
+def procedure_undo(backup: str, reason: str) -> str:
+    """ОПАСНО: откат записи параметров - вернуть прежние значения, которые мост сохранил перед
+    procedure_run (logs/backups). backup: имя резерва из отчёта процедуры; пусто - список.
+    Только по просьбе человека. reason - что произойдёт, простыми словами."""
+    folder = session.home / "logs" / "backups"
+    if not backup.strip():
+        items = sorted(folder.glob("*.json"))[-15:] if folder.is_dir() else []
+        if not items:
+            return "Резервов нет: процедуры с записью параметров ещё не выполнялись."
+        lines = ["Резервы (новые внизу):"]
+        for p in items:
+            try:
+                raw = json.loads(p.read_text(encoding="utf-8"))
+                lines.append(f"  {p.stem}: {raw.get('title', '')} - " + ", ".join(
+                    f"{w['did']}={w['old']}" for w in raw.get("writes", [])))
+            except (OSError, ValueError, KeyError):
+                lines.append(f"  {p.stem}: файл испорчен")
+        return "\n".join(lines)
+    path = folder / (procs.safe_name(backup) + ".json")
+    if not path.is_file():
+        raise ToolError(f"резерва '{backup}' нет (список: procedure_undo(''))")
+    if not reason.strip():
+        raise ToolError("нужно поле reason: что произойдёт с машиной")
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    t = session.need()
+    if _tp20(t):
+        raise ToolError("в режиме TP2.0 (старые VAG) процедуры пока не выполняются")
+    brand = str(raw.get("brand", ""))
+    table = session.table(brand)
+    proc = procs.undo_procedure(raw, path.stem)
+    session.write_journal({"t": time.time(), "kind": "danger", "tool": "procedure_undo",
+                           "brand": brand, "backup": path.stem, "reason": reason})
+    redo = folder / f"{time.strftime('%Y%m%d_%H%M%S')}_undo_{proc.name}.json"
+    ok, report = procs.run(proc, table, t, sleep=session.keepalive.sleep, backup=redo, brand=brand)
+    return report + _after_procedure(t, table, proc)(ok)
 
 
 @server.tool(annotations=READ)

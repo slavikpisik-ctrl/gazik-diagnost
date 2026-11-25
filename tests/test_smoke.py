@@ -109,7 +109,8 @@ def test_learning_loop(s):
 
     raw = json.loads((s.session.home / "brands/sim/learned/epb_open.json").read_text("utf-8"))
     assert raw["status"] == "learned" and raw["module"] == "parking_brake"
-    assert [st["send"] for st in raw["steps"]] == ["10 03", "31 01 0F 01"]
+    assert [st["send"] for st in raw["steps"]] == ["10 03", "31 01 0F 01", "22 0F 10"]   # + проверка результата
+    assert raw["steps"][2]["check"] is True and raw["kind"] == "epb"
     assert raw["finally"][0]["send"] == "10 01"
 
     out = s.procedure_run("sim", "epb_open", "разведёт задние поршни")
@@ -662,7 +663,9 @@ def test_bmw_capture_draft_and_run(s):
     d = s.procedure_draft("bmw1", "bmw", "dme_adapt_reset", "DME: сброс адаптаций")
     assert "31 01 0F 20" in d
     raw = json.loads((s.session.home / "brands/bmw/learned/dme_adapt_reset.json").read_text("utf-8"))
-    assert raw["module"] == "dme" and [st["send"] for st in raw["steps"]] == ["10 03", "31 01 0F 20"]
+    chk = f"22 {BMW_ADAPT_DID >> 8:02X} {BMW_ADAPT_DID & 0xFF:02X}"        # проверка результата
+    assert raw["module"] == "dme" and [st["send"] for st in raw["steps"]] == ["10 03", "31 01 0F 20", chk]
+    assert raw["kind"] == "adapt_reset"
     dme.dids[BMW_ADAPT_DID] = b"\x01"
     out = s.procedure_run("bmw", "dme_adapt_reset", "сбросит адаптации DME")
     assert out.startswith("ГОТОВО") and dme.dids[BMW_ADAPT_DID] == b"\x00"

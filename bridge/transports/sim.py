@@ -398,6 +398,28 @@ def _epb_calibrate(ecu: SimEcu, sub: int, params: bytes) -> bytes:
     return b"\x00"
 
 
+# --- выдуманная долгая процедура блока мотора (как регенерация сажевого): старт, потом
+#     сканер спрашивает результат (31 03), пока блок не скажет «готово» ---------------------
+DPF_RID_REGEN = 0x0F30
+DPF_POLLS = 3                   # столько раз блок отвечает «идёт» (01), потом «готово» (00)
+INJ_DIDS = (0x0300, 0x0301, 0x0302, 0x0303)     # выдуманные коды форсунок, 4 цилиндра
+
+
+def _dpf_regen(ecu: SimEcu, sub: int, params: bytes) -> bytes:
+    if sub == 0x01:
+        ecu.dids[0x0F31] = bytes([DPF_POLLS])
+        return b""
+    if sub == 0x03:
+        left = ecu.dids.get(0x0F31, b"\x00")[0]
+        if left:
+            ecu.dids[0x0F31] = bytes([left - 1])
+            return b"\x01"
+        return b"\x00"
+    if sub == 0x02:
+        ecu.dids[0x0F31] = b"\x00"
+    return b""
+
+
 def _engine(vin: str, part: bytes, name: bytes) -> SimEcu:
     return SimEcu(
         "engine", 0x7E0, 0x7E8, obd=True, vin=vin, slow_clear=True,
@@ -482,6 +504,10 @@ def apply_fault(car: "SimCar", fault: str) -> None:
 def demo_car() -> SimCar:
     """Выдуманная машина марки 'sim'."""
     engine = _engine(SIM_VIN, b"SIM-ENG-001", b"SIM ENGINE 1.6T")
+    engine.routines[DPF_RID_REGEN] = _dpf_regen
+    for i, did in enumerate(INJ_DIDS):
+        engine.dids[did] = bytes([0x11 * (i + 1)] * 3)
+        engine.writable.add(did)
     gearbox = SimEcu("gearbox", 0x7E1, 0x7E9, obd=True, obd_pids={0x0D: b"\x00"},
                      dids={0xF187: b"SIM-TCU-001", 0xF189: b"0007", 0xF197: b"SIM GEARBOX"})
     brakes = SimEcu("brakes", 0x7B0, 0x7B8,

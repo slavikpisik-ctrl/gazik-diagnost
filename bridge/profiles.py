@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from typing import List
 
-CAR_CHANGING = ("clear_dtcs", "uds_change", "can_send", "procedure_run")
+CAR_CHANGING = ("clear_dtcs", "uds_change", "can_send", "procedure_run", "procedure_undo")
 LITE = ("guide", "adapters", "connect", "disconnect", "status", "full_check", "job_status",
         "read_dtcs", "obd_live", "live_record", "diagnose", "mixture_test", "misfire_test",
         "battery_test", "report", "signals_find", "signals_read", "case_note", "garage", "next_step")

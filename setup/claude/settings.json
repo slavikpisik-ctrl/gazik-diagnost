@@ -44,6 +44,7 @@
     ],
     "ask": [
       "mcp__gazik__procedure_run",
+      "mcp__gazik__procedure_undo",
       "mcp__gazik__clear_dtcs",
       "mcp__gazik__uds_change",
       "mcp__gazik__can_send",
