@@ -201,6 +201,8 @@ def adapters() -> str:
                  "port='leak' / 'pump' / 'lambda' / 'thermostat' / 'charging' / 'misfire' / 'catalyst' - типовые поломки; "
                  "port='vw-old' - VW ~2008 на TP2.0.")
     lines.append("Старые VW/Skoda/Audi (~2004-2012): connect(adapter='j2534', protocol='tp20').")
+    lines.append("Ethernet (DoIP, машины ~2019+, кабель ENET/DoIP): connect(adapter='doip') - найдёт машину в "
+                 "сети сам; эмулятор шлюза - connect('doip', 'sim').")
     lines.append("Словари марок: " + (", ".join(available_brands(session.home)) or "нет"))
     return "\n".join(lines)
 
@@ -288,7 +290,9 @@ def connect(adapter: str = "auto", port: str = "", bitrate: int = 500000, protoc
     """Подключиться к адаптеру.
 
     adapter: 'auto' (по умолчанию: мост сам ищет J2534, потом ELM327 на USB/Bluetooth, потом
-             Bluetooth LE), 'elm327', 'ble' (ELM327 по Bluetooth LE), 'j2534' или 'sim' (эмулятор).
+             Bluetooth LE), 'elm327', 'ble' (ELM327 по Bluetooth LE), 'j2534', 'doip' (Ethernet,
+             машины примерно с 2019: кабель ENET/DoIP с линией активации на пине 8; port - IP шлюза
+             или пусто - найти в сети, 'sim' - эмулятор шлюза) или 'sim' (эмулятор).
     port: для elm327 - COM-порт (например COM5) или 'ble' / 'ble:ScanX' / 'ble:AA:BB:CC:DD:EE:FF' -
           Bluetooth LE без COM-порта (Rokodil ScanX, Vgate iCar Pro BLE и др.; адреса - в adapters);
           для j2534 - часть имени устройства
@@ -319,6 +323,24 @@ def connect(adapter: str = "auto", port: str = "", bitrate: int = 500000, protoc
                         "с другим пином - 'kline:8'")
     if pin != 7 and proto not in kline:
         raise ToolError("пин указывается только для K-line: protocol='kline:8'")
+    if kind == "doip":
+        from .transports.doip import DoipTransport, discover
+        spec = port.strip()
+        if spec.lower().startswith("sim"):
+            from .transports.sim_doip import SimDoipGateway
+            gw = SimDoipGateway()
+            transport_d = DoipTransport("127.0.0.1", gw.port,
+                                        discover_fn=lambda: discover(0.5, ("127.0.0.1",), gw.port))
+            transport_d.on_close.append(gw.close)
+            transport_d.gateway = gw                       # type: ignore[attr-defined]
+        else:
+            host, _, port_s = spec.partition(":")
+            transport_d = DoipTransport(host, int(port_s) if port_s else 13400)
+        session.attach(transport_d)
+        return (f"Подключено: {transport_d.describe()}\n"
+                "DoIP: общий OBD (obd_scan, diagnose) и UDS работают как на CAN; блок - парой логических "
+                "адресов 'TA:SA', например uds_read('', '0010:0010', ...), или из словаря марки, если там "
+                "адреса DoIP. Блоки без словаря - find_modules() (ищет за шлюзом). Сырой шины нет.")
     if proto in kline:
         from .transports.j2534 import J2534KLine, J2534Transport
         if kind == "sim" or port.strip().lower() == "lada-kline":
@@ -369,7 +391,7 @@ def connect(adapter: str = "auto", port: str = "", bitrate: int = 500000, protoc
         base = J2534Transport(device_name=port, bitrate=bitrate)
         transport = Tp20Transport(J2534RawCan(base)) if proto == "tp20" else base
     else:
-        raise ToolError("adapter должен быть 'auto', 'elm327', 'ble', 'j2534' или 'sim'")
+        raise ToolError("adapter должен быть 'auto', 'elm327', 'ble', 'j2534', 'doip' или 'sim'")
     session.attach(transport, already_open=kind == "auto")
     extra = ""
     if _tp20(transport):
@@ -1747,7 +1769,7 @@ def first_contact(brand: str = "") -> str:
     else:
         out.append("4. Марка не определилась: блоки ищи find_modules() (или укажи brand)")
     # 5. сырая шина
-    if t.is_can and not (_tp20(t) or _kline(t)):
+    if t.is_can and not (_tp20(t) or _kline(t)) and getattr(t, "kind", "") != "doip":
         frames: List[Tuple[float, int, bytes]] = []
         session.keepalive.release_all("проверка сырой шины")
         try:
@@ -2111,6 +2133,8 @@ def find_modules(brand: str = "", start: str = "700", end: str = "7FF", timeout:
         raise ToolError("в режиме TP2.0 блоки ищет scan_modules('vag')")
     if _kline(t):
         return _find_kline(t, start, end)
+    if getattr(t, "kind", "") == "doip":
+        return _find_doip(t, brand, start, end, timeout)
     table = session.table(brand) if brand.strip() else None
     if table is not None:
         table.apply(t)
@@ -2159,6 +2183,42 @@ def find_modules(brand: str = "", start: str = "700", end: str = "7FF", timeout:
     if new:
         lines.append(f"Новых для словаря {brand}: {len(new)}. Строки для modules.json "
                      f"(имя впиши, когда станет ясно, что это за блок):")
+        lines += new
+    return "\n".join(lines)
+
+
+def _find_doip(t: Transport, brand: str, start: str, end: str, timeout: float) -> str:
+    """Блоки за шлюзом DoIP: 3E 00 на логические адреса; нет блока - шлюз сразу отказывает."""
+    from .transports.doip import PROBE_RANGES
+    table = session.table(brand) if brand.strip() else None
+    if (start, end) == ("700", "7FF"):
+        ranges = PROBE_RANGES
+    else:
+        lo, hi = int(start, 16), int(end, 16)
+        if not 0 <= lo <= hi <= 0xFFFF or hi - lo > 0x2000:
+            raise ToolError("адреса DoIP: 0000..FFFF, start <= end, не больше 8192 за раз")
+        ranges = [(lo, hi)]
+    tx_ids = [a for lo, hi in ranges for a in range(lo, hi + 1) if not 0x0E00 <= a <= 0x0FFF]
+    started = time.monotonic()
+    found = t.probe(tx_ids, max(0.05, min(timeout, 0.5)))
+    took = time.monotonic() - started
+    lines = [f"DoIP: опрошено адресов {len(tx_ids)} за {took:.0f} с, ответили {len(found)}."]
+    if not found:
+        return lines[0] + " Никто: шлюз мог закрыть доступ (нужна активация маршрута с авторизацией) или адреса другие."
+    new = []
+    for ta, sas in sorted(found.items()):
+        sa = sas[0]
+        known = next((m for m in table.modules if m.tx == ta), None) if table is not None else None
+        m = known or Module(key=f"d{ta:04x}", name=f"Блок DoIP 0x{ta:04X}", tx=ta, rx=sa)
+        info = _ident(t, m, 0.5, table.ident if table is not None else None)
+        where = f"[{known.key}] {known.name}" if known else "нет в словаре"
+        lines.append(f"  {ta:04X}:{sa:04X}: {where} - {info or 'молчит на опознание'}")
+        if table is not None and known is None:
+            new.append(f'    {{"key": "d{ta:04x}", "name": "Блок DoIP 0x{ta:04X}", "tx": "0x{ta:04X}", '
+                       f'"rx": "0x{sa:04X}", "core": false}}')
+    lines.append("Блок в инструментах - парой адресов, например uds_read('', 'TA:SA', ...).")
+    if new:
+        lines.append(f"Новых для словаря {brand}: {len(new)}:")
         lines += new
     return "\n".join(lines)
 

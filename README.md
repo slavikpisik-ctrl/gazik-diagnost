@@ -60,6 +60,8 @@ The user interface and the AI's answers are in Russian.
   drivers work through a bundled helper that the bridge installs itself.
 - **ELM327:** USB, Bluetooth (COM port) and Bluetooth LE without a COM port (Rokodil ScanX,
   Vgate iCar Pro BLE, vLinker BLE).
+- **DoIP (Ethernet):** cars from about 2019 (BMW G-series, VW MEB/MQB-evo, Volvo, new Chinese makes) -
+  an ENET/DoIP cable with the activation line (pin 8) into the laptop's network port: `connect(adapter='doip')`.
 
 ## Install (Windows)
 1. Download and unzip, preferably to a short path such as `C:\gazik-diagnost` or `Documents\gazik-diagnost`.
