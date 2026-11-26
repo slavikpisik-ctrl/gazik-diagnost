@@ -294,7 +294,7 @@ document.getElementById("pinsN").innerHTML = pins(38, 66, 92, 13.2, 4.2);
 /* скачивание: архив - вложение страницы, сохраняем через возможность downloads */
 const btn = document.getElementById("dl"), st = document.getElementById("dlState");
 const FILE = "gazik-diagnost-1.19.0.zip";
-const ZIP_URL = "/_blob/2cc8cb41b42a9743075772ab89b5e181";             /* архив хранится как вложение страницы */
+const ZIP_URL = "/_blob/0dee37141d4dec2192c30f8d1abab4a8";             /* архив хранится как вложение страницы */
 let dl = null;
 const setState = t => { st.textContent = t; };
 const noDl = () => { btn.hidden = true; setState("Скачать из этого окна нельзя: открой страницу на claude.ai или напиши мне «пришли архив» - пришлю в чат."); };
