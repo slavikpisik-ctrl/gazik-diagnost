@@ -1382,3 +1382,57 @@ class SimKLineApi:
         if not out:
             time.sleep(min(timeout_ms, 20) / 1000)
         return out
+
+
+# ================== J1850 VPW / PWM (старые американцы, выдумано) ==================
+SIM_J1850_VIN = "1G1SIM0J18500001"
+
+
+class SimJ1850Api(SimKLineApi):
+    """Адаптер J2534 для J1850: заголовки 68/61 6A F1 (общий) и 6C/C4 xx F1 (блоку), CRC в конце."""
+
+    def __init__(self, mode: str = "vpw") -> None:
+        engine = _engine(SIM_J1850_VIN + "7", b"SIM-PCM-1850", b"SIM PCM J1850")
+        super().__init__(SimKLineBus([SimKLineEcu(0x10, engine, ident=b"SIM-PCM-1850")]))
+        self.mode = mode
+        self.funct: List[int] = []
+        self.node = None
+        self.out: Deque = deque()
+        self.sent: List[bytes] = []
+
+    def set_config(self, channel: int, params) -> None:
+        for p, v in params:
+            if p == 0x04:
+                self.node = v
+
+    def funct_table(self, channel: int, addrs) -> None:
+        self.funct += list(addrs)
+
+    def write_msgs(self, channel: int, msgs, timeout_ms: int) -> None:
+        func_head, resp_head, phys_head = (0x68, 0x48, 0x6C) if self.mode == "vpw" else (0x61, 0x41, 0xC4)
+        for m in msgs:
+            frame = bytes(m.data)
+            self.sent.append(frame)
+            for e in self.bus.ecus.values():
+                e.awake = True
+            if frame[0] == func_head and frame[1] == 0x6A:
+                if self.mode == "pwm" and 0x6B not in self.funct:
+                    continue                         # без таблицы адаптер PWM ответы тестеру не отдаст
+                for e in self.bus.ecus.values():
+                    for resp in e.handle(frame[3:], True):
+                        self.out.append(bytes([resp_head, 0x6B, e.address]) + resp)
+            elif frame[0] == phys_head:
+                e = self.bus.ecus.get(frame[1])
+                if e is not None:
+                    for resp in e.handle(frame[3:], False):
+                        self.out.append(bytes([phys_head, 0xF1, e.address]) + resp)
+
+    def read_msgs(self, channel: int, max_msgs: int, timeout_ms: int):
+        from .j2534 import PtMsg as _PtMsg
+        out = []
+        while self.out and len(out) < max_msgs:
+            data = self.out.popleft()
+            out.append(_PtMsg(1 if self.mode == "vpw" else 2, data + b"\xAA", extra=len(data)))   # + «CRC»
+        if not out:
+            time.sleep(min(timeout_ms, 20) / 1000)
+        return out

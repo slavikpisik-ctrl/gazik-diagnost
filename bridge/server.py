@@ -307,6 +307,8 @@ def connect(adapter: str = "auto", port: str = "", bitrate: int = 500000, protoc
           блоки зовутся адресом VAG (01 двигатель, 03 ABS, 17 приборка), общий OBD-II недоступен.
           'kline' / 'kline-5baud' / 'iso9141' - K-line (нужен J2534); 'kline:8' - K-line на пине 8
           (у Hyundai/Kia и др. бывают K-линии на пинах 3, 8, 9, 11, 12, 13 - только по распиновке машины).
+          'j1850vpw' (GM, Chrysler ~1996-2007, пин 2) / 'j1850pwm' (Ford ~1996-2004, пины 2 и 10) -
+          старые американцы, нужен J2534 с J1850; эмулятор - adapter='sim'.
     """
     kind = adapter.strip().lower()
     proto = protocol.strip().lower().replace(".", "").replace(" ", "")
@@ -318,9 +320,24 @@ def connect(adapter: str = "auto", port: str = "", bitrate: int = 500000, protoc
         except ValueError:
             raise ToolError("пин K-line - число, например protocol='kline:8'") from None
     kline = {"kline": "fast", "kline-fast": "fast", "kline-5baud": "5baud", "iso9141": "iso9141"}
+    j1850 = {"j1850vpw": "vpw", "vpw": "vpw", "j1850pwm": "pwm", "pwm": "pwm"}
+    if proto in j1850:
+        from .transports.j2534 import J2534J1850, J2534Transport
+        if kind == "sim":
+            from .transports.sim import SimJ1850Api
+            transport_j: Transport = J2534J1850(J2534Transport(api=SimJ1850Api(j1850[proto]),
+                                                               label="ЭМУЛЯТОР J1850"), j1850[proto])
+        elif kind in ("j2534", "auto"):
+            transport_j = J2534J1850(J2534Transport(device_name=port if kind == "j2534" else ""), j1850[proto])
+        else:
+            raise ToolError("J1850 через этот мост - только адаптер J2534 (Сканматик, Openport, Mongoose)")
+        session.attach(transport_j)
+        return (f"Подключено: {transport_j.describe()}\n{_volts(transport_j)}\n"
+                "J1850: общий OBD (obd_scan, diagnose, obd_live) работает; блок - адресом J1850, "
+                "например uds_read('', '10:10', '22 11 0C') - мотор (GM/Ford: 10). Сырой шины нет.")
     if proto not in ("", "uds", "tp20") and proto not in kline:
         raise ToolError("protocol: пусто (CAN), 'tp20' (старые VAG), 'kline' / 'kline-5baud' / 'iso9141' (K-line), "
-                        "с другим пином - 'kline:8'")
+                        "с другим пином - 'kline:8'; 'j1850vpw' / 'j1850pwm' (старые американцы)")
     if pin != 7 and proto not in kline:
         raise ToolError("пин указывается только для K-line: protocol='kline:8'")
     if kind == "doip":

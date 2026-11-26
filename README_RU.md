@@ -55,6 +55,7 @@
 - **J2534:** Сканматик SM2 PRO (USB и Bluetooth), Openport, Mongoose и другие. 32-битные драйверы
   работают через встроенного помощника - мост ставит его сам.
 - **ELM327:** USB, Bluetooth (COM-порт) и Bluetooth LE без COM-порта (Rokodil ScanX, Vgate iCar Pro BLE, vLinker BLE).
+- **J1850 VPW / PWM:** старые GM, Chrysler, Ford (~1996-2007) через J2534 - `connect(protocol='j1850vpw')`.
 - **DoIP (Ethernet):** машины примерно с 2019 (BMW G, VW MEB/MQB-evo, Volvo, новые китайцы) - кабель
   ENET/DoIP с линией активации (пин 8) в сетевую карту ноутбука: `connect(adapter='doip')`.
 

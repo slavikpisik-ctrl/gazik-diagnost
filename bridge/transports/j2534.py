@@ -55,6 +55,10 @@ IOCTL_READ_VBATT = 0x03
 IOCTL_SET_CONFIG = 0x02
 IOCTL_CLEAR_RX_BUFFER = 0x08
 IOCTL_CLEAR_MSG_FILTERS = 0x0A
+IOCTL_ADD_TO_FUNCT_TABLE = 0x0C   # ADD_TO_FUNCT_MSG_LOOKUP_TABLE (J1850 PWM)
+J1850VPW = 0x01
+J1850PWM = 0x02
+CFG_NODE_ADDRESS = 0x04           # J1850 PWM: свой адрес на шине
 
 ERR_TIMEOUT = 0x09
 ERR_BUFFER_EMPTY = 0x10
@@ -106,6 +110,7 @@ class PtMsg:
     rx_status: int = 0
     tx_flags: int = 0
     timestamp: int = 0
+    extra: int = 0                 # ExtraDataIndex: откуда начинаются CRC / IFR (J1850), 0 - нет
 
 
 def id_bytes(can_id: int) -> bytes:
@@ -421,7 +426,7 @@ class J2534Api:
         for i in range(min(count.value, max_msgs)):
             m = arr[i]
             out.append(PtMsg(protocol=m.ProtocolID, data=bytes(m.Data[:m.DataSize]),
-                             rx_status=m.RxStatus, timestamp=m.Timestamp))
+                             rx_status=m.RxStatus, timestamp=m.Timestamp, extra=m.ExtraDataIndex))
         return out
 
     def write_msgs(self, channel: int, msgs: List[PtMsg], timeout_ms: int) -> None:
@@ -463,6 +468,15 @@ class J2534Api:
         self._check(self._dll.PassThruIoctl(channel, IOCTL_FIVE_BAUD_INIT, self._ct.byref(inp),
                                             self._ct.byref(out)), "инициализация 5 бод")
         return bytes(dst[:out.NumOfBytes])
+
+    def funct_table(self, channel: int, addrs: List[int]) -> None:
+        """J1850 PWM: ADD_TO_FUNCT_MSG_LOOKUP_TABLE - какие функциональные адреса принимать (6B - тестеру)."""
+        class SBYTE_ARRAY(self._ct.Structure):
+            _fields_ = [("NumOfBytes", self._ct.c_uint32), ("BytePtr", self._ct.POINTER(self._ct.c_ubyte))]
+        src = (self._ct.c_ubyte * len(addrs))(*addrs)
+        inp = SBYTE_ARRAY(len(addrs), self._ct.cast(src, self._ct.POINTER(self._ct.c_ubyte)))
+        self._check(self._dll.PassThruIoctl(channel, IOCTL_ADD_TO_FUNCT_TABLE, self._ct.byref(inp), None),
+                    "таблица функциональных адресов J1850 PWM")
 
     def set_config(self, channel: int, params) -> None:
         """SET_CONFIG: список пар (параметр, значение)."""
@@ -614,6 +628,9 @@ class RemoteJ2534Api:
 
     def five_baud_init(self, channel: int, address: int) -> bytes:
         return bytes.fromhex(self._call("five_baud_init", channel, address, wait=20) or "")
+
+    def funct_table(self, channel: int, addrs: List[int]) -> None:
+        self._call("funct_table", channel, list(addrs))
 
     def set_config(self, channel: int, params) -> None:
         self._call("set_config", channel, [[int(p), int(v)] for p, v in params])
@@ -1187,7 +1204,7 @@ class J2534KLine(Transport):
         how = {"fast": "KWP2000, быстрая инициализация", "5baud": "KWP2000, инициализация 5 бод",
                "iso9141": "ISO 9141 (только OBD)"}[self.mode]
         where = "" if self.pin == 7 else f", пин {self.pin}"
-        return f"{self.base.describe()}, K-line {self.baud} бод ({how}){where}"
+        return f"{self.base.describe().rsplit(', CAN ', 1)[0]}, K-line {self.baud} бод ({how}){where}"
 
     def voltage(self) -> Optional[float]:
         return self.base.voltage()
@@ -1306,3 +1323,115 @@ class J2534KLine(Transport):
         if self.journal is not None and not self.journal_mute:
             self.journal({"t": time.time(), "kind": kind, "tx": f"{tx:X}", "req": payload.hex().upper(),
                           "resp": [f"{src:X}:{d.hex().upper()}" for src, d in out]})
+
+
+class J2534J1850(Transport):
+    """SAE J1850 через J2534: VPW (GM, Chrysler ~1996-2007, 10,4 кбит/с) и PWM (Ford ~1996-2004,
+    41,6 кбит/с). Общий OBD-II (режимы 01-0A) - как на K-line; блок по адресу (10 - мотор у GM/Ford)
+    - физическим заголовком (VPW 6C xx F1, PWM C4 xx F1), это расширенная диагностика марки.
+
+    Заголовок 3 байта: приоритет/тип, кому, от кого. Общий запрос: VPW 68 6A F1, PWM 61 6A F1;
+    ответы: VPW 48 6B <блок>, PWM 41 6B <блок>. CRC добавляет и убирает адаптер (ExtraDataIndex)."""
+    kind = "j1850"
+    supports_capture = False
+    is_can = False                     # формат ответов OBD - как на K-line (без счётчика в 43)
+
+    MODES = {"vpw": (J1850VPW, 10400, 0x68, 0x48, 0x6C), "pwm": (J1850PWM, 41600, 0x61, 0x41, 0xC4)}
+
+    def __init__(self, base: "J2534Transport", mode: str = "vpw") -> None:
+        super().__init__()
+        if mode not in self.MODES:
+            raise TransportError("J1850: режим 'vpw' (GM, Chrysler) или 'pwm' (Ford)")
+        self.base, self.mode = base, mode
+        self.proto_id, self.baud, self.func_head, self.resp_head, self.phys_head = self.MODES[mode]
+        self.chan: Optional[int] = None
+        self.notes: List[str] = []
+        self.target: Optional[int] = None
+        self._lock = threading.RLock()
+        self._inbox: Deque[Tuple[int, bytes]] = deque()
+
+    def open(self) -> None:
+        base = self.base
+        base.open()
+        with base._lock:
+            if base.chan is not None:
+                base.api.disconnect(base.chan)
+                base.chan = None
+            try:
+                self.chan = base.api.connect(base.dev, self.proto_id, 0, self.baud)
+            except J2534Error as exc:
+                raise TransportError(f"адаптер не умеет J1850 {self.mode.upper()}: {exc}") from None
+            one = b"\x00"
+            base.api.start_filter(self.chan, PASS_FILTER, PtMsg(self.proto_id, one), PtMsg(self.proto_id, one), None)
+            if self.mode == "pwm":                       # PWM: свой адрес и приём ответов тестеру (6B)
+                try:
+                    base.api.set_config(self.chan, [(CFG_NODE_ADDRESS, TESTER)])
+                except J2534Error as exc:
+                    self.notes.append(f"адрес узла не задан ({exc})")
+                try:
+                    base.api.funct_table(self.chan, [0x6B])
+                except (J2534Error, AttributeError) as exc:
+                    self.notes.append(f"таблица функциональных адресов не принята ({exc}) - ответы могут не прийти")
+
+    def close(self) -> None:
+        with self.base._lock:
+            if self.chan is not None and self.base.api is not None:
+                self.base.api.disconnect(self.chan)
+            self.chan = None
+        self.base.close()
+
+    def describe(self) -> str:
+        how = {"vpw": "VPW 10,4 кбит/с (GM, Chrysler)", "pwm": "PWM 41,6 кбит/с (Ford)"}[self.mode]
+        extra = f" [{'; '.join(self.notes)}]" if self.notes else ""
+        head = self.base.describe().rsplit(", CAN ", 1)[0]          # CAN тут не при чём
+        return f"{head}, J1850 {how}{extra}"
+
+    def voltage(self) -> Optional[float]:
+        return self.base.voltage()
+
+    def _read(self, timeout: float) -> List[Tuple[int, bytes]]:
+        out: List[Tuple[int, bytes]] = []
+        for msg in self.base.api.read_msgs(self.chan, 16, max(int(timeout * 1000), 1)):
+            if msg.rx_status & RX_TX_MSG_TYPE:
+                continue
+            data = msg.data[:msg.extra] if getattr(msg, "extra", 0) else msg.data
+            if len(data) >= 4 and data[1] in (0x6B, TESTER):     # нам: функционально (6B) или лично (F1)
+                out.append((data[2], data[3:]))
+        return out
+
+    def _send(self, tx_id: int, rx_id: int, payload: bytes, timeout: float) -> None:
+        if not 0 < tx_id < 0x100:
+            raise TransportError(f"на J1850 блок задаётся адресом (01..FF, мотор обычно 10), а не 0x{tx_id:X}")
+        with self._lock:
+            if self.chan is None:
+                raise TransportError("J1850 не открыта")
+            self.base.api.write_msgs(self.chan, [PtMsg(self.proto_id, bytes([self.phys_head, tx_id, TESTER]) + payload)], 500)
+            self.target = tx_id
+            self._inbox.clear()
+
+    def _recv(self, rx_id: int, timeout: float) -> Optional[bytes]:
+        deadline = time.monotonic() + timeout
+        with self._lock:
+            while True:
+                while self._inbox:
+                    src, data = self._inbox.popleft()
+                    if src == self.target:
+                        return data
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    return None
+                self._inbox.extend(self._read(min(left, 0.2)))
+
+    def request_functional(self, tx_id: int, payload: bytes, timeout: float = 1.0) -> List[Tuple[int, bytes]]:
+        with self._lock:
+            if self.chan is None:
+                raise TransportError("J1850 не открыта")
+            self.base.api.write_msgs(self.chan, [PtMsg(self.proto_id, bytes([self.func_head, 0x6A, TESTER]) + payload)], 500)
+            out: List[Tuple[int, bytes]] = []
+            deadline = time.monotonic() + max(timeout, 0.3)
+            while time.monotonic() < deadline:
+                out += self._read(min(deadline - time.monotonic(), 0.1))
+            if self.journal is not None and not self.journal_mute:
+                self.journal({"t": time.time(), "kind": "functional", "tx": f"{tx_id:X}", "req": payload.hex().upper(),
+                              "resp": [f"{src:X}:{d.hex().upper()}" for src, d in out]})
+            return out

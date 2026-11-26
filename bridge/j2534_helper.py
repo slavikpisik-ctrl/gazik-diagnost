@@ -16,11 +16,12 @@ from typing import Callable, List, Optional
 
 METHODS = {"open", "close", "connect", "disconnect", "read_msgs", "write_msgs", "start_filter",
            "stop_filter", "clear_rx", "fast_init", "five_baud_init", "read_vbatt", "read_version",
-           "set_config"}
+           "set_config", "funct_table"}
 
 
 def msg_to_dict(m) -> dict:
-    return {"p": m.protocol, "d": bytes(m.data).hex(), "rx": m.rx_status, "tx": m.tx_flags, "ts": m.timestamp}
+    return {"p": m.protocol, "d": bytes(m.data).hex(), "rx": m.rx_status, "tx": m.tx_flags, "ts": m.timestamp,
+            "x": getattr(m, "extra", 0)}
 
 
 def dict_to_msg(d: Optional[dict]):
@@ -28,7 +29,7 @@ def dict_to_msg(d: Optional[dict]):
     if d is None:
         return None
     return PtMsg(protocol=int(d["p"]), data=bytes.fromhex(d.get("d", "")), rx_status=int(d.get("rx", 0)),
-                 tx_flags=int(d.get("tx", 0)), timestamp=int(d.get("ts", 0)))
+                 tx_flags=int(d.get("tx", 0)), timestamp=int(d.get("ts", 0)), extra=int(d.get("x", 0)))
 
 
 def call(api, method: str, args: List):
