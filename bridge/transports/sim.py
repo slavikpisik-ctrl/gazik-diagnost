@@ -750,6 +750,54 @@ def ve_profile(car: "SimCar", fault: str = "") -> None:
     eng.obd_pids[0x43] = lambda: int(ve(rpm()) * 255 if wot() else 90).to_bytes(2, "big")
 
 
+def diesel_profile(car: "SimCar", fault: str = "") -> None:
+    """«Заезд» дизеля: 3 с холостой, потом педаль в пол на 3-й 1500 -> 3500 за 8 с, сброс.
+    Блок отдаёт задание/факт рампы (6D), наддува (70), геометрии (71), EGR (69). Неисправности:
+      'rail' - факт рампы отстаёт от задания на четверть под нагрузкой (фильтр, ТНВД);
+      'boost' - наддув на 40 кПа ниже задания (утечка после турбины);
+      'egr' - EGR приоткрыт на нагрузке (закис)."""
+    eng = car.ecu("engine")
+    t0 = car.clock
+
+    def load() -> float:
+        dt = car.clock - t0
+        return 1.0 if 3 <= dt < 11 else 0.0
+
+    def rpm() -> float:
+        dt = car.clock - t0
+        return 1500 + (dt - 3) / 8 * 2000 if load() else 780.0
+
+    def u16(v: float) -> bytes:
+        return int(max(0, v)).to_bytes(2, "big")
+
+    def rail() -> bytes:
+        cmd = 1300 if load() else 300                       # бар
+        act = cmd * (0.75 if fault == "rail" and load() else 0.99)
+        return b"\x03" + u16(cmd * 10) + u16(act * 10) + b"\x00" * 6   # кПа/10
+
+    def boost() -> bytes:
+        cmd = 230 if load() else 101                        # кПа абс.
+        act = cmd - (40 if fault == "boost" and load() else 2)
+        return b"\x03" + u16(cmd / 0.03125) + u16(act / 0.03125) + b"\x00" * 5
+
+    def vgt() -> bytes:
+        cmd = 75 if load() else 30
+        return b"\x03" + bytes([round(cmd * 2.55), round(cmd * 2.55)]) + b"\x00\x00\x00"
+
+    def egr() -> bytes:
+        cmd = 0 if load() else 35
+        act = 25 if fault == "egr" and load() else cmd
+        return b"\x03" + bytes([round(cmd * 2.55), round(act * 2.55)]) + b"\x80\x00\x00\x00"
+
+    eng.obd_pids[0x0C] = lambda: int(rpm() * 4).to_bytes(2, "big")
+    eng.obd_pids[0x04] = lambda: b"\xF0" if load() else b"\x30"
+    eng.obd_pids[0x49] = lambda: b"\xFF" if load() else b"\x00"
+    eng.obd_pids[0x6D] = rail
+    eng.obd_pids[0x70] = boost
+    eng.obd_pids[0x71] = vgt
+    eng.obd_pids[0x69] = egr
+
+
 def hunt_profile(car: "SimCar") -> None:
     """«Человек» для param_hunt: обороты как в тесте смеси (ХХ - 2500 - ХХ), а у блока мотора -
     свои DID с теми же величинами в своём масштабе (как у настоящих блоков):
@@ -1128,6 +1176,9 @@ class SimTransport(RawCanTransport):
 
     def simulate_ve_driver(self) -> None:
         ve_profile(self.car, getattr(self.car, "ve_fault", ""))
+
+    def simulate_diesel_driver(self) -> None:
+        diesel_profile(self.car, getattr(self.car, "diesel_fault", ""))
 
     def capture(self, stop: threading.Event, on_frame: FrameSink) -> None:
         mark, t0 = len(self.car.bus_log), self.car.clock

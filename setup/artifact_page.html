@@ -141,10 +141,10 @@ code{font-family:Consolas,"Courier New",monospace;font-size:15px;background:var(
 </svg></div>
 
 <div class="get">
- <button id="dl" disabled>Скачать gazik-diagnost-1.21.0.zip</button>
+ <button id="dl" disabled>Скачать gazik-diagnost-1.22.0.zip</button>
  <span class="state" id="dlState">Подключаю скачивание…</span>
 </div>
-<p class="note" style="margin-top:10px">Версия 1.21.0, 5,5 МБ (с базами сигналов). Распаковать в «Документы\gazik-diagnost» и запустить SETUP.bat. Проверено на эмуляторе и на машинах: BMW E87, Hyundai Santa Fe 2.0 CRDi (Сканматик SM2 PRO по Bluetooth).</p>
+<p class="note" style="margin-top:10px">Версия 1.22.0, 5,5 МБ (с базами сигналов). Распаковать в «Документы\gazik-diagnost» и запустить SETUP.bat. Проверено на эмуляторе и на машинах: BMW E87, Hyundai Santa Fe 2.0 CRDi (Сканматик SM2 PRO по Bluetooth).</p>
 <nav class="nav" aria-label="Разделы">
  <a href="#install">Поставить</a><a href="#first">Первое подключение</a><a href="#say">Что сказать мне</a>
  <a href="#adapters">Адаптеры</a><a href="#can">Умеет</a><a href="#new">Что нового</a></nav>
@@ -197,6 +197,7 @@ code{font-family:Consolas,"Courier New",monospace;font-size:15px;background:var(
 <section class="band" id="new"><div class="wrap">
 <h2>Что нового в 1.15</h2>
 <ul>
+ <li>1.22.0 - дизельный тест: задание против факта под нагрузкой (рампа, наддув, геометрия, EGR) - причина «плохо едет» от дешёвой проверки к дорогой.</li>
  <li>1.21.0 - тест наполнения на полном газу: объёмный КПД по ДМРВ по оборотам - катализатор и выпуск, впуск, фазы, врущий ДМРВ. Ещё 6 выводов с форумов (G4LC/G4FG, 1.4 TSI).</li>
  <li>1.20.0 - старые американцы: J1850 VPW (GM, Chrysler) и PWM (Ford) через J2534 - общий OBD и запросы блоку; эмулятор. Ещё 4 вывода с форумов (Nissan, Vesta CVT).</li>
  <li>1.19.0 - DoIP: новые машины (~2019+) по Ethernet через кабель ENET/DoIP - поиск машины в сети, маршрут, UDS и OBD как по CAN; эмулятор шлюза. Ещё 5 выводов с форумов (Chery 1.6T, Toyota).</li>
@@ -295,7 +296,7 @@ document.getElementById("pinsN").innerHTML = pins(38, 66, 92, 13.2, 4.2);
 
 /* скачивание: архив - вложение страницы, сохраняем через возможность downloads */
 const btn = document.getElementById("dl"), st = document.getElementById("dlState");
-const FILE = "gazik-diagnost-1.21.0.zip";
+const FILE = "gazik-diagnost-1.22.0.zip";
 const ZIP_URL = "/_blob/704510a2a530972bd7709a06634528e7";             /* архив хранится как вложение страницы */
 let dl = null;
 const setState = t => { st.textContent = t; };

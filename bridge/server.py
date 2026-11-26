@@ -20,7 +20,7 @@ from typing import Dict, List, Optional, Tuple
 from mcp.server.mcpserver import MCPServer
 from mcp.types import ToolAnnotations
 
-from . import ve as ve_mod, fastpoll, __version__, obd2
+from . import diesel as diesel_mod, ve as ve_mod, fastpoll, __version__, obd2
 from . import procedures as procs
 from . import dtc_text, tp20
 from .tp20 import Tp20Transport
@@ -881,7 +881,7 @@ class _EngineReader:
         self.multi = self.tx is not None
         self.supported: set = set()
         first = next(p for cid, p in answers if cid == self.ecu)
-        for base in (0x00, 0x20, 0x40):
+        for base in (0x00, 0x20, 0x40, 0x60):             # 61-80 - дизельные задание/факт
             payload = first if base == 0 else self._one(bytes([0x01, base]))
             if payload is None or len(payload) < 6 or payload[1] != base:
                 break
@@ -1318,6 +1318,76 @@ def ve_test(displacement_l: float, seconds: float = 40, turbo: str = "auto", rec
                            "verdicts": res.get("codes", []),
                            "peak": round(res["peak"]["ve"], 3) if res["peak"] else None})
     return ve_mod.report(res, displacement_l) + f"\nЗапись: logs/live/{path.name}"
+
+
+@server.tool(annotations=READ)
+@_safe
+def diesel_test(seconds: float = 40, record: str = "") -> str:
+    """Дизельный тест (common rail): задание против факта ПОД НАГРУЗКОЙ - давление в рампе, наддув,
+    геометрия турбины, EGR (OBD PID 6D/70/71/69). Находит причину «плохо едет / нет тяги»:
+    рампа отстаёт - топливо (фильтр, подкачка, перелив форсунок, ТНВД); наддув ниже задания -
+    утечки после турбины, геометрия, EGR. Только чтение.
+    ЭТО ЗАЕЗД: перед вызовом скажи мастеру - мотор прогрет, пустая дорога или стенд, по ПДД, за
+    ноутбуком не водитель; 3-я передача с ~1500 об/мин педаль в пол до ~3500, потом отпустить.
+    seconds: до 50. record: разобрать прошлую запись (logs/live/*_diesel.csv).
+    Старые дизели (EDC15/16 на K-line) задание по OBD не дают - тогда мост так и скажет.
+    """
+    import csv
+    import datetime as dt
+    folder = session.home / "logs" / "live"
+    keys = ["rpm", "load", "pedal", "map", "baro", "ect", "rail_cmd", "rail", "rail_only", "boost_cmd",
+            "boost", "vgt_cmd", "vgt", "egr_cmd", "egr"]
+    if record.strip():
+        path = folder / record.strip()
+        if not path.is_file():
+            path = folder / (record.strip() + ".csv")
+        if not path.is_file():
+            raise ToolError(f"записи '{record}' нет в logs/live")
+        rows: List[Dict[str, float]] = []
+        with path.open(encoding="utf-8") as fh:
+            for rec in csv.DictReader(fh, delimiter=";"):
+                row = {k: float(v) for k, v in rec.items() if k in keys and v not in (None, "")}
+                if row:
+                    rows.append(row)
+        res = diesel_mod.analyse(rows)
+        return diesel_mod.report(res) + f"\nИз записи: {path.name}"
+    t = session.need()
+    if _tp20(t):
+        raise ToolError("в режиме TP2.0 общего OBD нет - задание/факт только в параметрах блока (live_record)")
+    seconds = max(10.0, min(float(seconds), 50.0))
+    driver = getattr(t, "simulate_diesel_driver", None)
+    if driver is not None:
+        driver()
+    reader = _EngineReader(t)
+    pids = [p for p in diesel_mod.PIDS if p in reader.supported]
+    if not any(p in pids for p in (0x6D, 0x70, 0x71, 0x69, 0x23)):
+        return ("Блок мотора не отдаёт по OBD ни рампу, ни наддув (PID 23/6D/70) - так у старых дизелей "
+                "(EDC15/EDC16, K-line). Задание и факт рампы и наддува - в параметрах марки: "
+                "live_record(brand, module, what='...') или учёба у сканера / param_hunt.")
+    clock = getattr(t, "sim_clock", time.monotonic)
+    pause = getattr(t, "sim_sleep", time.sleep)
+    rows = []
+    stamps: List[float] = []
+    t0 = clock()
+    while clock() - t0 < seconds:
+        row: Dict[str, float] = {}
+        for pid, data in reader.read(pids).items():
+            row.update(diesel_mod.decode(pid, data))
+        if row:
+            rows.append(row)
+            stamps.append(clock() - t0)
+        pause(0.1)
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / f"{dt.datetime.now():%Y%m%d_%H%M%S}_diesel.csv"
+    with path.open("w", encoding="utf-8", newline="") as fh:
+        w = csv.writer(fh, delimiter=";")
+        w.writerow(["t"] + keys)
+        for ts, row in zip(stamps, rows):
+            w.writerow([f"{ts:.2f}"] + [f"{row[k]:.2f}" if k in row else "" for k in keys])
+    res = diesel_mod.analyse(rows)
+    session.write_journal({"t": time.time(), "kind": "diesel_test", "text": res["verdict"],
+                           "verdicts": res.get("codes", [])})
+    return diesel_mod.report(res) + f"\nЗапись: logs/live/{path.name}"
 
 
 @server.tool(annotations=READ)

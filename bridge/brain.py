@@ -25,6 +25,9 @@ TESTS: Dict[str, Tuple[int, str, Tuple[str, ...]]] = {
                      ("battery", "charging")),
     "warmup_test": (15, "холодный мотор: завести и оставить на холостом, не газовать (фоном до 40 мин)",
                     ("thermostat", "overheat")),
+    "diesel_test": (8, "дизель прогрет; заезд: пустая дорога или стенд, за ноутбуком не водитель; 3-я "
+                       "передача с ~1500 педаль в пол до ~3500",
+                    ("fuel_delivery", "boost", "egr", "fuel_system")),
     "ve_test": (8, "заезд: пустая дорога или стенд, за ноутбуком не водитель; 2-я/3-я передача, с ~1500 "
                    "педаль в пол до ~5500 (нужен объём мотора, л)",
                 ("catalyst", "maf_under", "vvt", "boost", "fuel_system")),
@@ -57,6 +60,10 @@ EFFECT: Dict[Tuple[str, str], Dict[str, int]] = {
     ("ve_test", "exhaust"): {"catalyst": 4, "vvt": 2}, ("ve_test", "maf_under"): {"maf_under": 5, "vacuum_leak": 1},
     ("ve_test", "maf_over"): {"maf_under": -3, "rich": 1}, ("ve_test", "boost_low"): {"boost": 4},
     ("ve_test", "ok"): {"catalyst": -3, "maf_under": -3, "vvt": -2, "boost": -2},
+    ("diesel_test", "rail_low"): {"fuel_delivery": 5, "fuel_system": 2}, ("diesel_test", "boost_low"): {"boost": 5},
+    ("diesel_test", "boost_high"): {"boost": 4}, ("diesel_test", "vgt"): {"boost": 4},
+    ("diesel_test", "egr_open"): {"egr": 5, "boost": 1},
+    ("diesel_test", "ok"): {"fuel_delivery": -3, "boost": -3, "egr": -2},
 }
 
 
@@ -66,6 +73,12 @@ class State:
     causes: Dict[str, int] = field(default_factory=dict)        # из последнего diagnose
     done: List[Tuple[str, List[str]]] = field(default_factory=list)   # (тест, выводы)
     diagnosed: bool = False
+    diesel: bool = False                                           # дизельный тест - только дизелю
+
+
+DIESEL_WORDS = ("дизел", "diesel", "crdi", "tdi", "dci", "hdi", "cdi", "jtd", "d4ea", "d4cb", "d4hb", "солярк")
+ONLY_DIESEL = {"diesel_test"}
+ONLY_PETROL = {"mixture_test", "o2_test", "misfire_test"}     # коррекции, лямбды, пропуски - у бензина
 
 
 def read_journal(path: Optional[Path]) -> State:
@@ -82,6 +95,10 @@ def read_journal(path: Optional[Path]) -> State:
             st.diagnosed = True
             st.symptoms = e.get("symptoms", "") or st.symptoms
             st.causes = {k: int(v) for k, v in e.get("causes", [])}
+            if any(w in st.symptoms.lower() for w in DIESEL_WORDS):
+                st.diesel = True
+        elif kind == "fuel" and str(e.get("type", "")).lower().startswith("diesel"):
+            st.diesel = True
         elif kind in TESTS:
             verdicts = list(e.get("verdicts") or ([e["verdict"]] if e.get("verdict") else []))
             st.done.append((kind, verdicts))
@@ -105,7 +122,7 @@ def pick(st: State, can_obd: bool = True) -> Tuple[Optional[str], List[Tuple[str
         return None, top
     best, best_val = None, 0.0
     for test, (cost, _say, covers) in TESTS.items():
-        if test in done:
+        if test in done or (test in ONLY_DIESEL and not st.diesel) or (test in ONLY_PETROL and st.diesel):
             continue
         val = sum(v for k, v in top if k in covers)
         if val <= 0:

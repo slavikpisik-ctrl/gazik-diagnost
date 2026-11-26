@@ -38,6 +38,7 @@
       "mcp__gazik__param_scan",
       "mcp__gazik__param_hunt",
       "mcp__gazik__ve_test",
+      "mcp__gazik__diesel_test",
       "mcp__gazik__learn_label",
       "mcp__gazik__signals_find",
       "mcp__gazik__signals_read",
