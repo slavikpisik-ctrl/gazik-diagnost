@@ -703,6 +703,53 @@ def drive_profile(car: "SimCar") -> None:
         eng.obd_pids[pid] = byte(pid)
 
 
+VE_DISP = 1.6                    # объём выдуманного мотора, л
+
+
+def ve_profile(car: "SimCar", fault: str = "") -> None:
+    """«Заезд» для теста наполнения: 3 с ХХ, потом полный газ на 3-й передаче 1500 -> 6000 за 9 с,
+    потом сброс. ДМРВ - от объёма 1,6 л и кривой наполнения; неисправности:
+      'cat' - забит катализатор: к верху оборотов наполнение проваливается, коррекции в норме;
+      'maf' - грязный ДМРВ: показывает 70 % воздуха, долгосрочная коррекция +20 %."""
+    from ..ve import theoretical_gs
+    eng = car.ecu("engine")
+    t0 = car.clock
+
+    def rpm() -> float:
+        dt = car.clock - t0
+        if dt < 3:
+            return 2000.0
+        if dt < 12:
+            return 1500.0 + (dt - 3) / 9 * 4500
+        return 2000.0
+
+    def wot() -> bool:
+        return 3 <= car.clock - t0 < 12
+
+    def ve(r: float) -> float:
+        base = 0.72 + 0.16 * max(0.0, 1 - abs(r - 3700) / 2200)
+        if fault == "cat" and r > 3000:
+            base -= (r - 3000) / 3000 * 0.35
+        return base
+
+    def maf() -> bytes:
+        r = rpm()
+        v = ve(r) if wot() else 0.35
+        g = theoretical_gs(VE_DISP, r, 100.0, 25.0) * v * (0.7 if fault == "maf" else 1.0)
+        return int(g * 100).to_bytes(2, "big")
+
+    eng.obd_pids[0x0C] = lambda: int(rpm() * 4).to_bytes(2, "big")
+    eng.obd_pids[0x10] = maf
+    eng.obd_pids[0x11] = lambda: b"\xFA" if wot() else b"\x30"
+    eng.obd_pids[0x04] = lambda: b"\xF5" if wot() else b"\x50"
+    eng.obd_pids[0x0B] = lambda: b"\x61" if wot() else b"\x35"
+    eng.obd_pids[0x0F] = b"\x41"                  # 25 °C
+    eng.obd_pids[0x33] = b"\x64"                  # 100 кПа
+    eng.obd_pids[0x06] = b"\x81"
+    eng.obd_pids[0x07] = b"\x9A" if fault == "maf" else b"\x80"
+    eng.obd_pids[0x43] = lambda: int(ve(rpm()) * 255 if wot() else 90).to_bytes(2, "big")
+
+
 def hunt_profile(car: "SimCar") -> None:
     """«Человек» для param_hunt: обороты как в тесте смеси (ХХ - 2500 - ХХ), а у блока мотора -
     свои DID с теми же величинами в своём масштабе (как у настоящих блоков):
@@ -1078,6 +1125,9 @@ class SimTransport(RawCanTransport):
 
     def simulate_hunt_driver(self) -> None:
         hunt_profile(self.car)
+
+    def simulate_ve_driver(self) -> None:
+        ve_profile(self.car, getattr(self.car, "ve_fault", ""))
 
     def capture(self, stop: threading.Event, on_frame: FrameSink) -> None:
         mark, t0 = len(self.car.bus_log), self.car.clock

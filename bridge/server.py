@@ -20,7 +20,7 @@ from typing import Dict, List, Optional, Tuple
 from mcp.server.mcpserver import MCPServer
 from mcp.types import ToolAnnotations
 
-from . import fastpoll, __version__, obd2
+from . import ve as ve_mod, fastpoll, __version__, obd2
 from . import procedures as procs
 from . import dtc_text, tp20
 from .tp20 import Tp20Transport
@@ -1222,6 +1222,102 @@ def battery_test(max_seconds: float = 45, run_seconds: float = 8, load_after: fl
 
 MIX_PIDS = [(0x0C, "rpm"), (0x06, "stft1"), (0x07, "ltft1"), (0x08, "stft2"), (0x09, "ltft2"),
             (0x05, "ect"), (0x10, "maf"), (0x0B, "map"), (0x04, "load"), (0x14, "o2"), (0x03, "fuelsys")]
+
+
+def _ve_rows_from_csv(path) -> List[Dict[str, float]]:
+    """Строки прошлой записи live_record -> величины теста наполнения по названиям колонок OBD."""
+    import csv
+    names = {}
+    for pid, key in ve_mod.KEYS.items():
+        for raw in (b"\x00", b"\x00\x00"):
+            dec = obd2.decode_pid(pid, raw)
+            if dec is not None:
+                names[f"{dec[0]}, {dec[2]}" if dec[2] else dec[0]] = key
+                break
+        names[key] = key                         # своя запись ve_test
+    rows: List[Dict[str, float]] = []
+    with open(path, encoding="utf-8") as fh:
+        for rec in csv.DictReader(fh, delimiter=";"):
+            row: Dict[str, float] = {}
+            for col, val in rec.items():
+                key = names.get((col or "").strip())
+                if key and val not in (None, ""):
+                    try:
+                        row[key] = float(str(val).replace(",", "."))
+                    except ValueError:
+                        pass
+            if row:
+                rows.append(row)
+    return rows
+
+
+@server.tool(annotations=READ)
+@_safe
+def ve_test(displacement_l: float, seconds: float = 40, turbo: str = "auto", record: str = "") -> str:
+    """Тест наполнения (объёмный КПД) на ПОЛНОМ ГАЗУ: сколько воздуха мотор реально прокачал (ДМРВ)
+    против того, сколько мог по объёму. Находит забитый катализатор / выпуск, зажатый впуск,
+    фазы ГРМ и врущий ДМРВ (по коррекциям). Только чтение.
+    ЭТО ЗАЕЗД: перед вызовом скажи мастеру - пустая дорога или стенд, по ПДД, за ноутбуком не
+    водитель; 2-я или 3-я передача, с ~1500 об/мин педаль в пол до ~5500, потом отпустить. Мост
+    пишет seconds (до 50) и считает. Можно 2-3 заезда - вызывать заново.
+    displacement_l: объём мотора, л (1.6). turbo: 'auto' (по ДАД), 'yes', 'no'.
+    record: разобрать прошлую запись live_record (имя файла в logs/live) вместо нового заезда.
+    """
+    import csv
+    import datetime as dt
+    if not 0.5 <= displacement_l <= 8.5:
+        raise ToolError("displacement_l - объём мотора в литрах, например 1.6")
+    tflag = {"auto": None, "yes": True, "да": True, "no": False, "нет": False}.get(turbo.strip().lower(), None)
+    folder = session.home / "logs" / "live"
+    if record.strip():
+        path = folder / record.strip()
+        if not path.is_file():
+            path = folder / (record.strip() + ".csv")
+        if not path.is_file():
+            raise ToolError(f"записи '{record}' нет в logs/live")
+        rows = _ve_rows_from_csv(path)
+        res = ve_mod.analyse(rows, displacement_l, tflag)
+        return ve_mod.report(res, displacement_l) + f"\nИз записи: {path.name}"
+    t = session.need()
+    if _tp20(t):
+        raise ToolError("в режиме TP2.0 общего OBD нет - тест наполнения по ДМРВ недоступен")
+    seconds = max(10.0, min(float(seconds), 50.0))
+    driver = getattr(t, "simulate_ve_driver", None)
+    if driver is not None:
+        driver()
+    reader = _EngineReader(t)
+    if 0x10 not in reader.supported:
+        raise ToolError("блок мотора не отдаёт ДМРВ (PID 10): у этого мотора, видимо, только ДАД - тест по ДМРВ "
+                        "невозможен; смотри ДАД на полном газу (live_record what='0B,0C,11,33')")
+    pids = [p for p in ve_mod.PIDS if p in reader.supported]
+    clock = getattr(t, "sim_clock", time.monotonic)
+    pause = getattr(t, "sim_sleep", time.sleep)
+    rows: List[Dict[str, float]] = []
+    stamps: List[float] = []
+    t0 = clock()
+    while clock() - t0 < seconds:
+        row: Dict[str, float] = {}
+        for pid, data in reader.read(pids).items():
+            dec = obd2.decode_pid(pid, data)
+            if dec is not None and isinstance(dec[1], (int, float)):
+                row[ve_mod.KEYS[pid]] = float(dec[1])
+        if row:
+            rows.append(row)
+            stamps.append(clock() - t0)
+        pause(0.1)
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / f"{dt.datetime.now():%Y%m%d_%H%M%S}_ve.csv"
+    keys = [ve_mod.KEYS[p] for p in pids]
+    with path.open("w", encoding="utf-8", newline="") as fh:
+        w = csv.writer(fh, delimiter=";")
+        w.writerow(["t, с"] + keys)
+        for ts, row in zip(stamps, rows):
+            w.writerow([f"{ts:.2f}"] + [row.get(k, "") for k in keys])
+    res = ve_mod.analyse(rows, displacement_l, tflag)
+    session.write_journal({"t": time.time(), "kind": "ve_test", "disp": displacement_l, "text": res["verdict"],
+                           "verdicts": res.get("codes", []),
+                           "peak": round(res["peak"]["ve"], 3) if res["peak"] else None})
+    return ve_mod.report(res, displacement_l) + f"\nЗапись: logs/live/{path.name}"
 
 
 @server.tool(annotations=READ)

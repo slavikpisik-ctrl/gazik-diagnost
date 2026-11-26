@@ -25,6 +25,9 @@ TESTS: Dict[str, Tuple[int, str, Tuple[str, ...]]] = {
                      ("battery", "charging")),
     "warmup_test": (15, "холодный мотор: завести и оставить на холостом, не газовать (фоном до 40 мин)",
                     ("thermostat", "overheat")),
+    "ve_test": (8, "заезд: пустая дорога или стенд, за ноутбуком не водитель; 2-я/3-я передача, с ~1500 "
+                   "педаль в пол до ~5500 (нужен объём мотора, л)",
+                ("catalyst", "maf_under", "vvt", "boost", "fuel_system")),
 }
 
 # (тест, вывод теста) -> изменение баллов причин
@@ -51,6 +54,9 @@ EFFECT: Dict[Tuple[str, str], Dict[str, int]] = {
     ("warmup_test", "thermostat_open"): {"thermostat": 5}, ("warmup_test", "thermostat_early"): {"thermostat": 3},
     ("warmup_test", "thermostat_low"): {"thermostat": 4}, ("warmup_test", "thermostat_ok"): {"thermostat": -4},
     ("warmup_test", "overheat"): {"overheat": 5},
+    ("ve_test", "exhaust"): {"catalyst": 4, "vvt": 2}, ("ve_test", "maf_under"): {"maf_under": 5, "vacuum_leak": 1},
+    ("ve_test", "maf_over"): {"maf_under": -3, "rich": 1}, ("ve_test", "boost_low"): {"boost": 4},
+    ("ve_test", "ok"): {"catalyst": -3, "maf_under": -3, "vvt": -2, "boost": -2},
 }
 
 
