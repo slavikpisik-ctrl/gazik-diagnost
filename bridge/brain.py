@@ -135,7 +135,7 @@ def pick(st: State, can_obd: bool = True) -> Tuple[Optional[str], List[Tuple[str
 
 def render(st: State, names: Dict[str, str], plans: Dict[str, List[str]], can_obd: bool = True,
            notes: Optional[List[str]] = None, checks: Optional[Dict[str, list]] = None,
-           home=None, brand: str = "") -> str:
+           home=None, brand: str = "", plan_out: Optional[list] = None) -> str:
     if not st.diagnosed:
         return ("СЛЕДУЮЩИЙ ШАГ: diagnose(symptoms='<жалоба своими словами>') - коды, живые данные и "
                 "разбор; после него next_step скажет, какой тест дальше.")
@@ -164,6 +164,8 @@ def render(st: State, names: Dict[str, str], plans: Dict[str, List[str]], can_ob
     if checks and top:
         from . import effort
         steps, total = effort.plan(top, checks, names, home, brand)
+        if plan_out is not None:
+            plan_out += [[it[1], it[2]] for it in effort.plan_items(top, checks, home, brand)]
         if steps:
             head = "ПЛАН РУКАМИ" + (" после теста" if test else "")
             lines.append(f"{head} (выгоднее всего сначала: время / вероятность):")

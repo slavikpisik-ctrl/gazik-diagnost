@@ -36,12 +36,8 @@ def _overrides(home: Optional[Path], brand: str) -> Dict[str, int]:
         return {}
 
 
-def estimate(level: int, text: str, home: Optional[Path] = None, brand: str = "") -> Tuple[int, List[str]]:
-    """-> (минуты, что понадобится)."""
-    low = text.lower()
-    for key, minutes in _overrides(home, brand).items():
-        if key and key in low:
-            return minutes, []
+def estimate_full(level: int, text: str, home: Optional[Path] = None, brand: str = "") -> Tuple[int, List[str], bool]:
+    """-> (минуты, что понадобится, минуты из опыта мастерской)."""
     minutes = BASE.get(level, 30)
     needs: List[str] = []
     for pat, add, need in WORDS:
@@ -49,13 +45,75 @@ def estimate(level: int, text: str, home: Optional[Path] = None, brand: str = ""
             minutes += add
             if need not in needs:
                 needs.append(need)
+    low = text.lower()
+    for key, own in _overrides(home, brand).items():
+        if key and key in low:
+            return own, needs, True
+    return minutes, needs, False
+
+
+def estimate(level: int, text: str, home: Optional[Path] = None, brand: str = "") -> Tuple[int, List[str]]:
+    """-> (минуты, что понадобится)."""
+    minutes, needs, _ = estimate_full(level, text, home, brand)
     return minutes, needs
 
 
-def plan(top: Sequence[Tuple[str, int]], checks: Dict[str, Sequence[tuple]], names: Dict[str, str],
-         home: Optional[Path] = None, brand: str = "", limit: int = 6) -> Tuple[List[str], int]:
-    """Шаги ручных проверок по главным причинам, от самого выгодного: минуты / вероятность.
-    -> (строки, сумма минут)."""
+def _path(home: Path, brand: str) -> Path:
+    return home / "brands" / brand / "learned" / "effort.json"
+
+
+def learn(home: Path, brand: str, check: str, minutes: int) -> Tuple[int, int]:
+    """Запомнить, сколько проверка заняла в этой мастерской. Среднее со старым (старое весит вдвое,
+    чтобы один случайный раз не ломал план). -> (было, стало); было 0 - раньше не знали."""
+    minutes = max(1, min(int(minutes), 600))
+    p = _path(home, brand)
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            data = {}
+    except (OSError, ValueError):
+        data = {}
+    key = check.strip().lower()
+    old = int(data.get(key, 0) or 0)
+    new = round((old * 2 + minutes) / 3) if old else minutes
+    data[key] = new
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+    return old, new
+
+
+_MIN_RE = re.compile(r"(?:за|заняло|ушло|потратил\w*)\s*(?:~|около\s*)?(\d+(?:[.,]\d+)?)\s*(мин|м\b|час|ч\b)", re.IGNORECASE)
+
+
+def minutes_in(text: str) -> int:
+    """«нашли за 25 мин», «ушло полтора часа» не ловим, «за 1,5 ч» - да. -> минуты или 0."""
+    m = _MIN_RE.search(text)
+    if not m:
+        return 0
+    val = float(m.group(1).replace(",", "."))
+    return int(round(val * 60)) if m.group(2).lower().startswith("ч") else int(round(val))
+
+
+def _stems(text: str) -> set:
+    return {w[:5] for w in re.findall(r"[а-яёa-z0-9]+", text.lower()) if len(w) >= 4}
+
+
+def match(text: str, candidates: Sequence[str]) -> str:
+    """Какая проверка из плана описана в выводе мастера: больше всего общих корней (минимум 2)."""
+    have = _stems(text)
+    best, score = "", (1, 0.0)
+    for c in candidates:
+        st = _stems(c)
+        n = len(have & st)
+        sc = (n, n / max(len(st), 1))              # при равенстве - та, что описана точнее
+        if n >= 2 and sc > score:
+            best, score = c, sc
+    return best
+
+
+def plan_items(top: Sequence[Tuple[str, int]], checks: Dict[str, Sequence[tuple]],
+               home: Optional[Path] = None, brand: str = "", limit: int = 6) -> list:
+    """-> [(ключ причины, текст проверки, минуты, что нужно)] от самого выгодного."""
     total_score = sum(max(v, 0) for _, v in top) or 1
     items = []
     for key, score in top:
@@ -63,15 +121,22 @@ def plan(top: Sequence[Tuple[str, int]], checks: Dict[str, Sequence[tuple]], nam
             continue
         for chk in checks.get(key, []):
             level, text = chk[0], chk[1]
-            if re.search(r"\w+_test\(\)", text):         # тест моста - уже предложен отдельно
+            if re.search(r"\w+_test\(\)", text):
                 continue
-            minutes, needs = estimate(level, text, home, brand)
-            share = score / total_score
-            items.append((minutes / max(share, 0.05), key, text, minutes, needs, chk[2] if len(chk) > 2 else ""))
+            minutes, needs, own = estimate_full(level, text, home, brand)
+            items.append((minutes / max(score / total_score, 0.05), key, text, minutes, needs, own))
     items.sort(key=lambda x: x[0])
+    return [i[1:] for i in items[:limit]]
+
+
+def plan(top: Sequence[Tuple[str, int]], checks: Dict[str, Sequence[tuple]], names: Dict[str, str],
+         home: Optional[Path] = None, brand: str = "", limit: int = 6) -> Tuple[List[str], int]:
+    """Шаги ручных проверок по главным причинам, от самого выгодного: минуты / вероятность.
+    -> (строки, сумма минут)."""
     lines, total = [], 0
-    for i, (_, key, text, minutes, needs, ok) in enumerate(items[:limit], 1):
+    for i, (key, text, minutes, needs, own) in enumerate(plan_items(top, checks, home, brand, limit), 1):
         total += minutes
         extra = ", ".join(needs) if needs else "без подъёмника и разборки"
-        lines.append(f"  {i}. [{names.get(key, key).split(' (')[0]}] {text} - ~{minutes} мин, {extra}")
+        mark = " (по опыту мастерской)" if own else ""
+        lines.append(f"  {i}. [{names.get(key, key).split(' (')[0]}] {text} - ~{minutes} мин{mark}, {extra}")
     return lines, total

@@ -3045,7 +3045,49 @@ def next_step(symptoms: str = "") -> str:
                 "read_dtcs / uds_read / live_record, параметры из базы - signals_find.")
         return base + ("\nОпыт прошлых машин: " + " | ".join(notes[:3]) if notes else "")
     checks = {k: list(v[1]) for k, v in dg.CAUSES.items()}
-    return brain.render(st, names, plans, can_obd, notes, checks, session.home, brand)
+    shown: list = []
+    out = brain.render(st, names, plans, can_obd, notes, checks, session.home, brand, shown)
+    if shown:
+        session.write_journal({"t": time.time(), "kind": "plan", "steps": shown})
+    return out
+
+
+def _learn_minutes(text: str, brand: str) -> str:
+    """Вывод мастера про найденное -> минуты этой проверки в мастерской (effort.json марки).
+    Минуты - из текста («за 25 мин») или по журналу: от показа плана до вывода минус оценки
+    шагов плана до этого."""
+    from . import effort
+    from . import diagnose as dg
+    if not brand:
+        return ""
+    plan, plan_t = [], 0.0
+    if session.journal_path is not None and session.journal_path.is_file():
+        for line in session.journal_path.read_text(encoding="utf-8", errors="replace").splitlines():
+            if '"kind": "plan"' in line:
+                try:
+                    e = json.loads(line)
+                except ValueError:
+                    continue
+                plan, plan_t = e.get("steps", []) or plan, float(e.get("t", 0) or 0)
+    texts = [p[0] for p in plan] or [c[1] for v in dg.CAUSES.values() for c in v[1]]
+    check = effort.match(text, texts)
+    if not check:
+        return ""
+    minutes, how = effort.minutes_in(text), "со слов"
+    if not minutes and plan_t:
+        before = 0
+        for p in plan:
+            if p[0] == check:
+                break
+            before += int(p[1])
+        minutes, how = int((time.time() - plan_t) / 60) - before, "по журналу"
+        if not 3 <= minutes <= 240:
+            return ""
+    if not minutes:
+        return ""
+    old, new = effort.learn(session.home, brand, check, minutes)
+    was = f" (было ~{old})" if old else ""
+    return f" Время проверки «{check}» в этой мастерской ({how}): ~{new} мин{was} - план учтёт."
 
 
 @server.tool(annotations=LOCAL_WRITE)
@@ -3056,15 +3098,23 @@ def case_note(text: str, brand: str = "", about: str = "", general: bool = False
     на связи (по VIN). general=True и brand - ещё и в общие выводы марки (без VIN), about - мотор
     или блок ('D4EA', 'EDC15C7', 'FRM'): на следующей такой машине мост покажет эти выводы.
     source - ссылка, если вывод взят с форума / из бортжурнала / статьи, а не с машины: такой вывод
-    пишется только в выводы марки (general=True) и показывается с пометкой «не проверено»."""
+    пишется только в выводы марки (general=True) и показывается с пометкой «не проверено».
+    Напиши, сколько заняло («нашли дымогенератором за 25 мин») - мост запомнит минуты этой проверки
+    в мастерской и план next_step будет считать по ним (без минут - возьмёт время по журналу)."""
     from . import experience
     out = []
     if source.strip():
         general = True
+    learned = ""
     if session.vin and not source.strip():
         experience.note(session.home, session.vin, text)
         experience.close_case(session.home, session.vin, text)
         out.append(f"к машине {session.vin}")
+        try:
+            learned = _learn_minutes(text, brand.strip().lower()
+                                     or experience.load(session.home, session.vin).get("brand", ""))
+        except (OSError, ValueError):
+            learned = ""
     if general:
         if not brand.strip():
             raise ToolError("для общего вывода укажи brand (ключ словаря марки)")
@@ -3072,7 +3122,7 @@ def case_note(text: str, brand: str = "", about: str = "", general: bool = False
         out.append(f"в выводы марки {brand}" + (f" ({about})" if about else ""))
     if not out:
         raise ToolError("машина не опознана (VIN неизвестен): укажи brand и general=True - запишу в выводы марки")
-    return "Записано " + " и ".join(out) + "."
+    return "Записано " + " и ".join(out) + "." + learned
 
 
 @server.tool(annotations=READ)
