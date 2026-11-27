@@ -502,11 +502,23 @@ def obd_scan() -> str:
     hint = f"словарь марки: {folder}" if has_dict else "словаря этой марки пока нет"
     lines.append(f"VIN: {vin or 'не отдаёт'} - {brand} ({hint})")
     if vin:
-        from . import experience
+        from . import experience, vininfo
         session.vin = vin
+        info = vininfo.text(session.home, folder, vin)
+        if info:
+            lines.append(f"По VIN: {info}.")
         known = experience.known_text(experience.seen(session.home, vin, adapter=t.describe(), brand=folder))
         if known:
             lines.append(known)
+        best = (vininfo.lookup(session.home, folder, vin) or [{}])[0]
+        eng = best.get("engine", "")
+        if best.get("fuel") == "diesel":
+            session.write_journal({"t": time.time(), "kind": "fuel", "type": "diesel", "how": "по VIN"})
+        if eng and has_dict:
+            sore = experience.brand_notes(session.home, folder, eng, 3)
+            if sore:
+                lines.append(f"Известное про {eng}:")
+                lines += [f"  - {experience.note_text(n)}" for n in sore]
         notes = experience.brand_notes(session.home, folder, limit=10000) if has_dict else []
         if notes:
             web = sum(1 for n in notes if n.get("source"))
@@ -516,6 +528,8 @@ def obd_scan() -> str:
         lines.append("Блоки, отвечающие на OBD: " + ", ".join(f"{e:03X}" for e in ecus))
     for cid, payload in _obd(t, b"\x01\x01"):
         st = obd2.decode_monitor_status(payload[2:])
+        if st and st.get("diesel"):
+            session.write_journal({"t": time.time(), "kind": "fuel", "type": "diesel", "how": "OBD 01 01"})
         if st:
             who = f"блок {cid:03X}: " if len(ecus) > 1 else ""
             lines.append(f"{who}лампа неисправности {'ГОРИТ' if st['mil'] else 'не горит'}, "
@@ -1253,20 +1267,28 @@ def _ve_rows_from_csv(path) -> List[Dict[str, float]]:
 
 @server.tool(annotations=READ)
 @_safe
-def ve_test(displacement_l: float, seconds: float = 40, turbo: str = "auto", record: str = "") -> str:
+def ve_test(displacement_l: float = 0, seconds: float = 40, turbo: str = "auto", record: str = "") -> str:
     """Тест наполнения (объёмный КПД) на ПОЛНОМ ГАЗУ: сколько воздуха мотор реально прокачал (ДМРВ)
     против того, сколько мог по объёму. Находит забитый катализатор / выпуск, зажатый впуск,
     фазы ГРМ и врущий ДМРВ (по коррекциям). Только чтение.
     ЭТО ЗАЕЗД: перед вызовом скажи мастеру - пустая дорога или стенд, по ПДД, за ноутбуком не
     водитель; 2-я или 3-я передача, с ~1500 об/мин педаль в пол до ~5500, потом отпустить. Мост
     пишет seconds (до 50) и считает. Можно 2-3 заезда - вызывать заново.
-    displacement_l: объём мотора, л (1.6). turbo: 'auto' (по ДАД), 'yes', 'no'.
+    displacement_l: объём мотора, л (1.6); 0 - мост возьмёт сам из того, что знает по VIN (car_info).
+    turbo: 'auto' (по ДАД), 'yes', 'no'.
     record: разобрать прошлую запись live_record (имя файла в logs/live) вместо нового заезда.
     """
     import csv
     import datetime as dt
+    from . import vininfo
+    if not displacement_l and session.vin:
+        _, folder = obd2.brand_from_vin(session.vin)
+        known = [r for r in vininfo.lookup(session.home, folder, session.vin) if r.get("disp_l")]
+        if known:
+            displacement_l = float(known[0]["disp_l"])
     if not 0.5 <= displacement_l <= 8.5:
-        raise ToolError("displacement_l - объём мотора в литрах, например 1.6")
+        raise ToolError("нужен объём мотора: displacement_l=1.6, или один раз car_info(engine='G4FC', "
+                        "displacement_l=1.6) - дальше мост возьмёт сам по VIN")
     tflag = {"auto": None, "yes": True, "да": True, "no": False, "нет": False}.get(turbo.strip().lower(), None)
     folder = session.home / "logs" / "live"
     if record.strip():
@@ -1388,6 +1410,40 @@ def diesel_test(seconds: float = 40, record: str = "") -> str:
     session.write_journal({"t": time.time(), "kind": "diesel_test", "text": res["verdict"],
                            "verdicts": res.get("codes", [])})
     return diesel_mod.report(res) + f"\nЗапись: logs/live/{path.name}"
+
+
+@server.tool(annotations=LOCAL_WRITE)
+@_safe
+def car_info(engine: str = "", displacement_l: float = 0, fuel: str = "") -> str:
+    """Что мост знает о подключённой машине по VIN: марка, год модели (10-й знак), мотор и объём -
+    по прошлым машинам с таким же началом VIN (8 знаков). Если мастер назвал мотор - запомни его:
+    car_info(engine='D4EA', displacement_l=2.0, fuel='diesel') - дальше на такой машине мост знает
+    сам (тест наполнения без объёма, известные болячки мотора, дизельный / бензиновый план).
+    fuel: 'diesel' или 'petrol'. Полный VIN в словарь не пишется - только первые 8 знаков."""
+    from . import experience, vininfo
+    vin = session.vin
+    if not vin:
+        raise ToolError("VIN машины ещё не известен: сначала obd_scan()")
+    brand, folder = obd2.brand_from_vin(vin)
+    if not folder:
+        raise ToolError(f"марка по VIN не определена ({brand}) - мотор запомнить негде")
+    lines = []
+    if engine.strip() or displacement_l:
+        if displacement_l and not 0.5 <= displacement_l <= 8.5:
+            raise ToolError("displacement_l - объём в литрах, например 2.0")
+        fuel_n = {"дизель": "diesel", "diesel": "diesel", "бензин": "petrol", "petrol": "petrol",
+                  "gasoline": "petrol", "": ""}.get(fuel.strip().lower(), fuel.strip().lower())
+        vininfo.remember(session.home, folder, vin, engine, displacement_l, fuel_n)
+        experience.note(session.home, vin, f"мотор: {engine.strip().upper()} {displacement_l:g} л {fuel_n}".strip())
+        if fuel_n == "diesel":
+            session.write_journal({"t": time.time(), "kind": "fuel", "type": "diesel", "how": "мастер"})
+        lines.append(f"Запомнил для {vin[:8]}…: {engine.strip().upper()} {displacement_l:g} л {fuel_n}".rstrip())
+    info = vininfo.text(session.home, folder, vin)
+    lines.append(f"{brand}: {info or 'по VIN пока ничего, кроме марки'}.")
+    if not vininfo.lookup(session.home, folder, vin):
+        lines.append("Мотор неизвестен: спроси мастера (или по табличке / документам) и запиши car_info(engine=..., "
+                     "displacement_l=..., fuel=...).")
+    return "\n".join(lines)
 
 
 @server.tool(annotations=READ)

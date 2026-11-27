@@ -11,8 +11,8 @@ def test_mcp_stdio(home):
             async with ClientSession(r, w) as s:
                 await s.initialize()
                 tools = {t.name: t for t in (await s.list_tools()).tools}
-                assert len(tools) == 48 and {"mixture_test", "battery_test", "first_contact", "can_listen", "can_send",
-                                              "warmup_test", "job_status", "o2_test", "misfire_test", "capture_learn", "learn_label", "guide", "signals_find", "signals_read", "case_note", "garage", "share", "next_step", "procedure_undo", "param_scan", "param_hunt", "ve_test", "diesel_test"} <= set(tools)
+                assert len(tools) == 49 and {"mixture_test", "battery_test", "first_contact", "can_listen", "can_send",
+                                              "warmup_test", "job_status", "o2_test", "misfire_test", "capture_learn", "learn_label", "guide", "signals_find", "signals_read", "case_note", "garage", "share", "next_step", "procedure_undo", "param_scan", "param_hunt", "ve_test", "diesel_test", "car_info"} <= set(tools)
                 for n in ("clear_dtcs", "uds_change", "procedure_run", "procedure_undo", "can_send"):
                     assert tools[n].meta["anthropic/requiresUserInteraction"] is True
                 await s.call_tool("connect", {"adapter": "sim"})

@@ -46,6 +46,8 @@ The user interface and the AI's answers are in Russian.
   and gets faster with each connection; shared conclusions per make and engine.
 - **Volumetric efficiency test:** a wide-open-throttle pull - VE from the MAF per RPM band against norms:
   clogged catalyst / exhaust, intake restriction, cam timing, a lying MAF.
+- **Engine from VIN:** model year and engine (learned from earlier cars with the same VIN prefix) -
+  no questions, with the engine's known weak spots.
 - **Diesel test:** commanded vs actual under load - rail pressure, boost, VGT, EGR.
 - **Parameter auto-discovery:** on an unknown car the bridge scans which data identifiers a module
   answers and, by matching them against OBD while idling and revving, finds RPM, load, temperatures
