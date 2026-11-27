@@ -45,6 +45,10 @@ The user interface and the AI's answers are in Russian.
   by minutes / probability, with lift / disassembly / tool flags and a total time. Minutes are learned
   from the workshop: a case note like "found it ... in 25 min" updates the plan for next time. When a car
   comes back with the same complaint, the bridge leads with what was done last time and which checks were skipped.
+- **Service function by ECU hardware** (`service_find`): on a rare car no scanner covers, the bridge reads the
+  module's supplier hardware number (UDS) and finds an already-recorded routine (release EPB pads, service
+  reset) for the same unit from another make. Nothing is invented - only a real scanner recording, run with
+  confirmation and a return-to-normal step.
 - **Experience:** the bridge remembers every car (how it connected, what modules support, conclusions)
   and gets faster with each connection; shared conclusions per make and engine.
 - **Volumetric efficiency test:** a wide-open-throttle pull - VE from the MAF per RPM band against norms:

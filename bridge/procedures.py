@@ -172,6 +172,7 @@ class Procedure:
     blocked: str = ""          # почему нельзя выполнять (записано при разборе)
     path: Optional[Path] = None
     kind: str = ""
+    module_id: dict = field(default_factory=dict)   # паспорт блока: поставщик, номера (для подбора)
 
     def to_json(self) -> dict:
         out: dict = {"title": self.title, "module": self.module, "status": self.status,
@@ -184,6 +185,8 @@ class Procedure:
             out["notes"] = self.notes
         if self.blocked:
             out["blocked"] = self.blocked
+        if self.module_id:
+            out["module_id"] = self.module_id
         return out
 
     @property
@@ -252,7 +255,8 @@ def load(home: Path, brand: str, name: str) -> Procedure:
                      source=str(raw.get("source", "")),
                      conditions=[str(c) for c in raw.get("conditions") or []],
                      steps=steps, final=final, notes=str(raw.get("notes", "")),
-                     blocked=str(raw.get("blocked", "")), path=path, kind=str(raw.get("kind", "")))
+                     blocked=str(raw.get("blocked", "")), path=path, kind=str(raw.get("kind", "")),
+                     module_id=raw.get("module_id") if isinstance(raw.get("module_id"), dict) else {})
 
 
 def list_all(home: Path, brand: str) -> List[Procedure]:

@@ -526,6 +526,7 @@ def obd_scan() -> str:
                          f"(garage(brand='{folder}', about='мотор или модель')).")
     if t.is_can:
         lines.append("Блоки, отвечающие на OBD: " + ", ".join(f"{e:03X}" for e in ecus))
+    not_ready_total, not_ready_names = 0, []
     for cid, payload in _obd(t, b"\x01\x01"):
         st = obd2.decode_monitor_status(payload[2:])
         if st and st.get("diesel"):
@@ -534,16 +535,48 @@ def obd_scan() -> str:
             who = f"блок {cid:03X}: " if len(ecus) > 1 else ""
             lines.append(f"{who}лампа неисправности {'ГОРИТ' if st['mil'] else 'не горит'}, "
                          f"кодов по счётчику: {st['dtc_count']}")
+            nr = len(st.get("not_ready_common", [])) + int(st.get("not_ready_other", 0))
+            if nr > not_ready_total:
+                not_ready_total, not_ready_names = nr, list(st.get("not_ready_common", []))
+    all_codes: List[str] = []
     for mode, title in ((0x03, "Сохранённые"), (0x07, "Ожидающие"), (0x0A, "Постоянные")):
         codes: List[str] = []
         for _, payload in _obd(t, bytes([mode])):
             codes += obd2.decode_dtc_payload(payload, t.is_can)
         codes = sorted(set(codes))
+        if mode in (0x03, 0x07):
+            all_codes += codes
         if not codes:
             lines.append(f"{title} коды: нет")
         else:
             lines.append(f"{title} коды ({len(codes)}):")
             lines += [f"  {dtc_text.with_text(c)}" for c in codes]
+    all_codes = sorted(set(all_codes))
+
+    def _pid1(pid: int):
+        for _, pl in _obd(t, bytes([0x01, pid])):
+            if len(pl) > 2:
+                got = obd2.decode_pid(pid, pl[2:])
+                if got:
+                    return got[1]
+        return None
+    warn, reasons = obd2.cleared_assess(_pid1(0x31), _pid1(0x30), _pid1(0x4E), not_ready_total)
+    if warn:
+        nr = f"; мониторы не готовы: {', '.join(not_ready_names)}" if not_ready_names else ""
+        lines.append("ВНИМАНИЕ: коды, похоже, недавно стёрты (" + ", ".join(reasons) + nr + "). "
+                     "Неисправность может быть временно скрыта - так бывает при подборе б/у или после "
+                     "чужого сервиса. Чтобы блоки снова показали всё: проехать цикл готовности "
+                     "(холодный пуск, прогрев, город+трасса, разгон и торможение двигателем) и "
+                     "повторить obd_scan - если коды вернутся, смотреть по ним.")
+    elif not_ready_total and not all_codes:
+        lines.append(f"Мониторы не готовы ({not_ready_total}) - самопроверки ещё не прошли, "
+                     "коды могли быть недавно сброшены; дай машине цикл готовности и проверь снова.")
+    if all_codes and has_dict:
+        from . import experience as _exp
+        cn = _exp.notes_for_codes(session.home, folder, all_codes)
+        if cn:
+            lines.append("Выводы по этим кодам (марка/форумы):")
+            lines += [f"  - {_exp.note_text(n)}" for n in cn]
     pids: List[int] = []
     base = 0x00
     payloads = first
@@ -1795,6 +1828,44 @@ pre{white-space:pre-wrap;font:14px/1.5 'Segoe UI',Arial,sans-serif;margin:0}.sig
 @media print{body{margin:0}}"""
 
 
+_VISIT_LABELS = {
+    "battery_test": "АКБ, стартер и зарядка", "mixture_test": "тест топливной смеси",
+    "o2_test": "лямбда-зонды и катализатор", "misfire_test": "пропуски по цилиндрам",
+    "warmup_test": "прогрев и термостат", "ve_test": "наполнение (объёмный КПД)",
+    "diesel_test": "дизель: рампа и наддув", "diagnose": "компьютерный разбор по кодам",
+}
+_VISIT_DANGER = {"procedure_run": "сервисная функция", "clear_dtcs": "сброс кодов",
+                 "uds_change": "запись параметра", "can_send": "команда в шину"}
+
+
+def _visit_summary():
+    """Из журнала сессии: ([что сделали], [что осталось по плану], итог-минуты). Для листа клиента."""
+    path = session.journal_path
+    done, plan, plan_min, found = [], [], 0, ""
+    if path is None or not path.is_file():
+        return done, plan, plan_min
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        kind = e.get("kind", "")
+        if kind in _VISIT_LABELS:
+            label = _VISIT_LABELS[kind]
+            extra = f" - {e['text']}" if e.get("text") else ""
+            if label not in [d.split(" -")[0] for d in done]:
+                done.append(label + extra)
+        elif kind == "danger" and e.get("tool") in _VISIT_DANGER:
+            d = _VISIT_DANGER[e["tool"]] + (f" ({e.get('name')})" if e.get("name") else "")
+            if d not in done:
+                done.append(d)
+        elif kind == "plan":
+            steps = e.get("steps", []) or []
+            plan = [st[0] for st in steps]
+            plan_min = sum(int(st[1]) for st in steps)
+    return done, plan, plan_min
+
+
 @server.tool(annotations=LOCAL_WRITE)
 @_safe
 def report(findings: str, title: str = "Лист диагностики", service: str = "", customer: str = "") -> str:
@@ -1825,10 +1896,20 @@ def report(findings: str, title: str = "Лист диагностики", servic
                 rows.append((name, f"{v:g} {unit}"))
     table = "".join(f"<tr><td>{esc(a)}</td><td>{esc(str(b))}</td></tr>" for a, b in rows)
     codes_html = "".join(f"<li>{esc(c)}</li>" for c in codes) or "<li>сохранённых кодов нет</li>"
+    done, plan, plan_min = _visit_summary()
+    visit = ""
+    if done:
+        visit += "<h2>Что сделали на диагностике</h2><ul>" + "".join(
+            f"<li>{esc(d)}</li>" for d in done) + "</ul>"
+    if plan:
+        tail = f" Если неисправность ещё не устранена, на это нужно ориентировочно ~{plan_min} мин работы." if plan_min else ""
+        visit += "<h2>Что осталось проверить</h2><ul>" + "".join(
+            f"<li>{esc(st)}</li>" for st in plan[:6]) + "</ul>" + (f"<div class='muted'>{esc(tail.strip())}</div>" if tail else "")
     page = (f"<!DOCTYPE html><html lang='ru'><head><meta charset='utf-8'><title>{esc(title)}</title>"
             f"<style>{REPORT_CSS}</style></head><body><h1>{esc(title)}</h1>"
             f"<div class='muted'>{esc(service.strip() or 'Автосервис')} · Газик Диагност {__version__}</div>"
             f"<h2>Автомобиль</h2><table>{table}</table><h2>Коды неисправностей</h2><ul>{codes_html}</ul>"
+            f"{visit}"
             f"<h2>Заключение и рекомендации</h2><pre>{esc(findings.strip())}</pre>"
             f"<div class='sign'><div>Мастер-диагност</div><div>Клиент</div></div></body></html>")
     out = session.home / "logs" / "reports"
@@ -2201,6 +2282,103 @@ def _ident(t: Transport, m: Module, timeout: float,
             prefix = "ПО " if did == 0xF189 else ""
             parts.append(prefix + decode_text(r[3:]))
     return ", ".join(p for p in parts if p)
+
+
+def _read_identity(t: Transport, m: Module, timeout: float = 0.6) -> Dict[str, str]:
+    """Паспорт блока для подбора процедур: поставщик и номера (стандартные DID F187-F197).
+    Только чтение, что блок отдаст. {} - блок молчит или это TP2.0."""
+    from . import service_match as sm
+    if _tp20(t):
+        return {}
+    out: Dict[str, str] = {}
+    for did, key in sm.IDENT_DIDS.items():
+        req = bytes([0x22, did >> 8, did & 0xFF])
+        try:
+            resp = t.request(m.tx, m.rx, req, timeout)
+        except NoResponse:
+            continue
+        if parse_response(req, resp).ok:
+            txt = decode_text(resp[3:]).strip()
+            if txt:
+                out[key] = txt
+    return out
+
+
+_SYSTEM_WORDS = {
+    "epb": ["parking", "epb", "стоян", "ручник"],
+    "dpf": ["dpf", "сажев", "particulate", "gpf"],
+    "throttle": ["throttle", "дроссел"],
+    "injector": ["inject", "форсун"],
+    "adapt_reset": ["adapt", "адапт"],
+    "service_reset": ["service", "сервис", "oil", "масл"],
+}
+
+
+@server.tool(annotations=READ)
+@_safe
+def service_find(system: str, module: str = "", brand: str = "") -> str:
+    """Найти записанную сервисную функцию (EPB «развести колодки», сброс сервиса, дроссель...) для
+    ТАКОГО ЖЕ блока, что стоит на машине - даже если марки нет в словаре и сканеры её «не умеют».
+
+    Зачем: редкая машина (китаец и т.п.) почти всегда ставит покупной блок Bosch / TRW-ZF /
+    Continental / Mando, который уже записан на обычной марке. Мост читает паспорт блока (номер
+    у поставщика, UDS F192) и ищет процедуру по железу, а не по шильдику марки.
+
+    system: вид функции - epb (стояночный тормоз), dpf, throttle, injector, adapt_reset, service_reset.
+    module: адрес блока '7A0:7A8' из scan_modules (обязателен, если марки нет в словаре).
+    brand:  марка машины; пусто - определю по VIN.
+
+    Нашёл - выполнять через procedure_run: там подтверждение человека, откат и возврат в исходное.
+    Мост НЕ придумывает команды блоку сам - показывает только реально записанную процедуру.
+    """
+    from . import service_match as sm
+    t = session.need()
+    folder = brand.strip().lower() or (obd2.brand_from_vin(session.vin)[1] if session.vin else "")
+    try:
+        table = session.table(folder)
+    except BrandError:
+        table = BrandTable(folder or "custom", [], None)
+    targets: List[Module] = []
+    if module.strip():
+        targets = [table.find(module)]
+    else:
+        syn = _SYSTEM_WORDS.get(system.lower().strip(), [system.lower().strip()])
+        targets = [m for m in table.modules if any(w in (m.key + " " + m.name).lower() for w in syn)]
+        if not targets:
+            return (f"Не знаю, какой блок на этой машине отвечает за «{system}». Укажи адрес: "
+                    f"service_find(system='{system}', module='7A0:7A8') - адрес возьми из scan_modules.")
+    best: List[Dict] = []
+    seen_fp: Optional[Dict[str, str]] = None
+    for m in targets:
+        ids = _read_identity(t, m)
+        if not ids:
+            continue
+        fp = sm.fingerprint(ids)
+        if not (fp.get("supplier_hw") or fp.get("supplier")):
+            continue
+        seen_fp = seen_fp or fp
+        found = sm.match(session.home, fp, kind=system.lower().strip(), exclude_brand=folder)
+        if found:
+            best, seen_fp = found, fp
+            break
+    if seen_fp is None:
+        return ("Блок не отдал паспорт (номер поставщика по UDS F192) - по железу подобрать нельзя. "
+                "Останется записать функцию со сканера, который эту машину умеет: procedure_draft.")
+    who = ", ".join(x for x in (seen_fp.get("supplier"),
+                                seen_fp.get("supplier_hw") and "№ " + seen_fp["supplier_hw"]) if x)
+    if not best:
+        return (f"Блок опознан ({who}), но процедуры «{system}» для такого же блока в базе пока нет. "
+                "Запиши её со сканера на любой машине с этим же блоком (procedure_draft) - дальше "
+                "сработает и на этой, даже если её марки нет в словаре.")
+    lines = [f"Блок на машине: {who}. Нашёл записанную функцию для ТАКОГО ЖЕ блока:"]
+    for f in best:
+        lines.append(f"  • {f['title']} (записана на марке {f['brand']}, {f['why']}, {f['status']}) - "
+                     f"procedure_run(brand='{f['brand']}', name='{f['name']}', reason='...')")
+    lines.append("СНАЧАЛА procedure_check. Тормоз - машина на подъёмнике, колёса сняты. После замены "
+                 "колодок верни блок в рабочий режим (возврат есть в самой процедуре).")
+    lines.append("Это запись с реального сканера на таком же блоке, а не выдуманная команда - но блок "
+                 "подтверди сам: ответственность на тебе.")
+    return "\n".join(lines)
 
 
 @server.tool(annotations=READ)
@@ -3038,6 +3216,10 @@ def next_step(symptoms: str = "") -> str:
     for c in experience.similar(session.home, brand, codes, st.symptoms, session.vin or ""):
         notes.insert(0, f"похожий случай ({c['brand']} {c['vin10']}…: {c['symptoms'] or ', '.join(c['codes'])}) - "
                         f"помогло: {c['result']}")
+    for n in experience.notes_for_codes(session.home, brand, codes):
+        txt = "по коду " + ", ".join(set(codes) & set(n.get("codes", []))) + ": " + experience.note_text(n)
+        if txt not in notes:
+            notes.insert(0, txt)
     if t is None:
         return "Адаптер не подключён: connect(), потом full_check(symptoms) или diagnose(symptoms)."
     if not can_obd:
@@ -3463,6 +3645,21 @@ def procedure_draft(capture: str, brand: str, name: str, title: str,
     source = f"logs/captures/{path.name}" + (f" ({meta['note']})" if meta.get("note") else "")
     proc = procs.draft_from_capture(decode_frames(frames, table), table, target,
                                     name, title, source, kind)
+    stamp = ""
+    if session.transport is not None:              # паспорт блока - для подбора на других марках
+        try:
+            m = target or table.find(proc.module)
+            ids = _read_identity(session.transport, m)
+            if ids:
+                from . import service_match as sm
+                proc.module_id = sm.fingerprint(ids)
+                fp = proc.module_id
+                stamp = ("\nПаспорт блока сохранён для подбора: "
+                         + ", ".join(x for x in (fp.get("supplier"), fp.get("supplier_hw") and
+                                                 "номер поставщика " + fp["supplier_hw"]) if x)
+                         + " - эта процедура найдётся и на других марках с таким же блоком.")
+        except Exception:                          # noqa: BLE001 - черновик важнее паспорта
+            stamp = ""
     saved = procs.save(session.home, brand, proc)
     bad = procs.problems(proc, table)
     tail = ("\nВНИМАНИЕ, выполнять нельзя:\n  " + "\n  ".join(bad)) if bad else (

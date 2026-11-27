@@ -56,6 +56,8 @@ PIDS: Dict[int, PidDef] = {
     0x2F: ("уровень топлива", "%", _pct),
     0x30: ("прогревов после сброса", "", lambda d: d[0]),
     0x31: ("пробег после сброса ошибок", "км", lambda d: _u16(d)),
+    0x4D: ("время с лампой неисправности", "мин", lambda d: _u16(d)),
+    0x4E: ("время после сброса ошибок", "мин", lambda d: _u16(d)),
     0x33: ("атмосферное давление", "кПа", lambda d: d[0]),
     0x3C: ("температура катализатора Б1Д1", "°C", lambda d: round(_u16(d) / 10 - 40, 1)),
     0x42: ("напряжение блока", "В", lambda d: round(_u16(d) / 1000, 2)),
@@ -169,6 +171,19 @@ def decode_vin(payloads: List[bytes], is_can: bool) -> Optional[str]:
             break
     text = bytes(b for b in chars if 0x20 < b < 0x7F).decode("ascii", "ignore")
     return text[-17:] if len(text) >= 17 else (text or None)
+
+
+def cleared_assess(distance_km, warmups, minutes, not_ready_count):
+    """Похоже ли, что коды недавно стёрты. -> (предупреждать, [причины])."""
+    reasons = []
+    if distance_km is not None and distance_km < 80:
+        reasons.append(f"пробег после сброса {distance_km} км")
+    if warmups is not None and warmups < 3:
+        reasons.append(f"прогревов после сброса {warmups}")
+    if minutes is not None and minutes < 60:
+        reasons.append(f"с момента сброса {minutes} мин")
+    warn = bool(reasons) and (not_ready_count > 0 or len(reasons) >= 2)
+    return warn, reasons
 
 
 def decode_monitor_status(data: bytes) -> Dict[str, object]:

@@ -83,11 +83,37 @@ def brand_note(home: Path, brand: str, text: str, about: str = "", source: str =
     p = home / "brands" / brand.strip().lower() / "learned" / "notes.jsonl"
     p.parent.mkdir(parents=True, exist_ok=True)
     rec = {"t": time.strftime("%Y-%m-%d"), "about": about.strip(), "text": text.strip()}
+    found = codes_in(text)
+    if found:
+        rec["codes"] = found
     if source.strip():
         rec["source"] = source.strip()
     with p.open("a", encoding="utf-8") as fh:
         fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
     return p
+
+
+_DTC_RE = __import__("re").compile(r"\b([PBCU][0-9][0-9A-F]{3})\b")
+
+
+def codes_in(text: str) -> List[str]:
+    """Коды ошибок, упомянутые в тексте вывода (P17BF, P0700, U3003...)."""
+    return sorted({m.upper() for m in _DTC_RE.findall(text or "")})
+
+
+def notes_for_codes(home: Path, brand: str, codes: List[str], limit: int = 4) -> List[Dict]:
+    """Выводы марки, где упомянут хотя бы один из кодов машины. Сначала - у кого совпало больше
+    кодов. codes - коды с машины (P0171, P17BF...)."""
+    want = {c.upper() for c in codes}
+    if not want or not brand:
+        return []
+    scored = []
+    for n in brand_notes(home, brand, limit=10000):
+        hit = want & set(n.get("codes", []) or codes_in(n.get("text", "")))
+        if hit:
+            scored.append((len(hit), n))
+    scored.sort(key=lambda x: -x[0])
+    return [n for _, n in scored[:limit]]
 
 
 def note_text(n: Dict) -> str:

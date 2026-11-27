@@ -68,6 +68,7 @@ class SimEcu:
         self.session = 0x01
         self.unlocked = False
         self.muted = False
+        self.obd_cleared = False                 # True - мониторы не готовы (коды недавно стёрты)
         self.requests_seen: List[bytes] = []
         # расширенная адресация ISO-TP (BMW): свой адрес в первом байте входящих кадров
         # и адрес тестера (F1) первым байтом в своих ответах
@@ -270,7 +271,8 @@ class SimEcu:
                 return [bytes([0x41, pid]) + bits.to_bytes(4, "big")]
             if pid == 0x01:
                 mil = 0x80 if self.obd_stored else 0x00
-                return [bytes([0x41, 0x01, mil | len(self.obd_stored), 0x07, 0x00, 0x00])]
+                mon = 0x77 if self.obd_cleared else 0x07   # 0x77: доступны и НЕ завершены
+                return [bytes([0x41, 0x01, mil | len(self.obd_stored), mon, 0x00, 0x00])]
             if len(req) > 2:                     # несколько PID сразу (до 6, ISO 15765-4)
                 body = b""
                 for p in req[1:7]:
@@ -436,7 +438,8 @@ def _engine(vin: str, part: bytes, name: bytes) -> SimEcu:
         obd_pids={0x04: b"\x3D", 0x05: b"\x82", 0x06: b"\x83", 0x07: b"\x7A",
                   0x0B: b"\x23", 0x0C: b"\x0C\x80", 0x0D: b"\x00", 0x0E: b"\x94",
                   0x0F: b"\x3C", 0x10: b"\x01\x2C", 0x11: b"\x26", 0x42: b"\x36\xB0",
-                  0x03: b"\x02\x00", 0x1F: b"\x03\x84", 0x14: _switching_o2()},
+                  0x03: b"\x02\x00", 0x1F: b"\x03\x84", 0x14: _switching_o2(),
+                  0x30: b"\xFF", 0x31: b"\x27\x10", 0x4E: b"\xFF\xFF"},  # давно без сброса
     )
 
 
@@ -462,6 +465,8 @@ FAULTS = {
     "lambda": {"stored": [b"\x01\x34"], "pids": {0x14: b"\x5A\xFF", 0x06: b"\x80", 0x07: b"\x80"}},
     "thermostat": {"stored": [b"\x01\x28"], "pids": {0x05: b"\x69"}},
     "charging": {"stored": [], "pids": {0x42: b"\x31\x38"}},
+    # коды недавно стёрты: мало км и прогревов после сброса, мониторы не готовы (подбор б/у / чужой сервис)
+    "cleared": {"stored": [], "pids": {0x30: b"\x01", 0x31: b"\x00\x05", 0x4E: b"\x00\x0A"}, "cleared": True},
     "weak_battery": {"stored": [], "pids": {}},           # АКБ потеряла ёмкость: проседает на пуске
     "overheat": {"stored": [], "pids": {0x05: b"\x8C"}},  # термостат не открывается: прогрев уходит за 110 °C
     "lazy_o2": {"stored": [b"\x01\x33"], "pids": {}},    # передняя лямбда вялая (P0133)
@@ -498,6 +503,7 @@ def apply_fault(car: "SimCar", fault: str) -> None:
     eng.obd_stored = list(spec["stored"])
     eng.obd_pending = list(spec.get("pending", []))
     eng.obd_pids.update(spec["pids"])
+    eng.obd_cleared = bool(spec.get("cleared"))
     if "misfire" in spec:
         eng.mode06 = _mode06_misfires(spec["misfire"])
     for mid, tid, unit, val, lo, hi in spec.get("mode06", []):
@@ -527,6 +533,7 @@ def demo_car() -> SimCar:
     body.writable.add(0x0A10)
     epb = SimEcu("parking_brake", 0x7A0, 0x7A8, s3=5.0,
                  dids={0xF187: b"SIM-EPB-001", 0xF189: b"0020", 0xF197: b"SIM PARK BRAKE",
+                       0xF18A: b"Bosch", 0xF192: b"0 265 956 123 AB",   # паспорт блока поставщика
                        EPB_STATE_DID: b"\x00"})
     epb.routines = {EPB_RID_SERVICE_ON: _epb_on, EPB_RID_SERVICE_OFF: _epb_off,
                     EPB_RID_CALIBRATE: _epb_calibrate}
