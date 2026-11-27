@@ -43,7 +43,8 @@ The user interface and the AI's answers are in Russian.
 - **Smart next step:** after each analysis and test the bridge re-scores the causes and says what to do
   next: the cheapest test that best separates the leading causes, plus a hands-on repair plan ordered
   by minutes / probability, with lift / disassembly / tool flags and a total time. Minutes are learned
-  from the workshop: a case note like "found it ... in 25 min" updates the plan for next time.
+  from the workshop: a case note like "found it ... in 25 min" updates the plan for next time. When a car
+  comes back with the same complaint, the bridge leads with what was done last time and which checks were skipped.
 - **Experience:** the bridge remembers every car (how it connected, what modules support, conclusions)
   and gets faster with each connection; shared conclusions per make and engine.
 - **Volumetric efficiency test:** a wide-open-throttle pull - VE from the MAF per RPM band against norms:

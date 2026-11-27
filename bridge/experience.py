@@ -155,12 +155,44 @@ def add_case(home: Path, vin: str, symptoms: str, codes: List[str]) -> None:
     save(home, rec)
 
 
-def close_case(home: Path, vin: str, result: str) -> None:
+def close_case(home: Path, vin: str, result: str, plan: Optional[List[str]] = None, found: str = "") -> None:
+    """Итог случая. plan - проверки последнего плана, found - на какой из них нашли: если машина
+    вернётся с тем же, мост скажет, что тогда не проверяли."""
     rec = load(home, vin)
     cases = rec.get("cases") or []
     if cases and not cases[-1].get("result"):
         cases[-1]["result"] = result.strip()
+        if plan:
+            cases[-1]["plan"] = list(plan)[:8]
+        if found:
+            cases[-1]["found"] = found
         save(home, rec)
+
+
+def repeats(home: Path, vin: str, symptoms: str, codes: List[str], days: int = 400,
+            limit: int = 2) -> List[Dict]:
+    """Та же машина уже была с тем же: закрытые случаи этой машины, где совпали коды или 2+ слова
+    жалобы (не старше days). Новые - первыми. Каждый: when, symptoms, codes, result, skipped
+    (проверки плана после той, на которой нашли - их тогда не делали)."""
+    if not vin:
+        return []
+    want_codes, want_words = set(codes), _stems(symptoms)
+    now = time.time()
+    out = []
+    for c in reversed(load(home, vin).get("cases", [])):
+        if not c.get("result") or now - c.get("t", now) > days * 86400:
+            continue
+        same_codes = want_codes & set(c.get("codes", []))
+        same_words = want_words & _stems(c.get("symptoms", ""))
+        if not same_codes and len(same_words) < 2:
+            continue
+        plan, found = c.get("plan", []), c.get("found", "")
+        skipped = plan[plan.index(found) + 1:] if found in plan else []
+        out.append({"when": c.get("t", 0), "symptoms": c.get("symptoms", ""), "codes": sorted(same_codes),
+                    "result": c["result"], "skipped": skipped})
+        if len(out) >= limit:
+            break
+    return out
 
 
 def similar(home: Path, brand: str, codes: List[str], symptoms: str, exclude_vin: str = "",

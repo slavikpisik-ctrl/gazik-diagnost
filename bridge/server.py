@@ -3049,17 +3049,26 @@ def next_step(symptoms: str = "") -> str:
     out = brain.render(st, names, plans, can_obd, notes, checks, session.home, brand, shown)
     if shown:
         session.write_journal({"t": time.time(), "kind": "plan", "steps": shown})
-    return out
+    return _repeat_text(st.symptoms, codes) + out
 
 
-def _learn_minutes(text: str, brand: str) -> str:
-    """Вывод мастера про найденное -> минуты этой проверки в мастерской (effort.json марки).
-    Минуты - из текста («за 25 мин») или по журналу: от показа плана до вывода минус оценки
-    шагов плана до этого."""
-    from . import effort
-    from . import diagnose as dg
-    if not brand:
-        return ""
+def _repeat_text(symptoms: str, codes: List[str]) -> str:
+    """Машина вернулась с тем же - это первым: что тогда делали и что тогда не проверили."""
+    from . import experience
+    lines = []
+    for r in experience.repeats(session.home, session.vin or "", symptoms, codes):
+        when = time.strftime("%d.%m.%Y", time.localtime(r["when"]))
+        same = "коды " + ", ".join(r["codes"]) if r["codes"] else f"жалоба «{r['symptoms']}»"
+        lines.append(f"ПОВТОР: машина уже была {when} с тем же ({same}). Тогда: «{r['result']}».")
+        lines.append("  Первым делом - то, что тогда меняли или делали: брак или подделка детали, монтаж "
+                     "(разъём, хомут, прокладка), не та деталь; это ещё и гарантийный повод.")
+        if r["skipped"]:
+            lines.append("  Тогда нашли раньше и НЕ проверяли: " + "; ".join(r["skipped"][:4]) + " - их сейчас вперёд.")
+    return "\n".join(lines) + "\n" if lines else ""
+
+
+def _last_plan() -> Tuple[list, float]:
+    """Последний план из журнала: ([[проверка, минуты], ...], когда показан)."""
     plan, plan_t = [], 0.0
     if session.journal_path is not None and session.journal_path.is_file():
         for line in session.journal_path.read_text(encoding="utf-8", errors="replace").splitlines():
@@ -3069,8 +3078,26 @@ def _learn_minutes(text: str, brand: str) -> str:
                 except ValueError:
                     continue
                 plan, plan_t = e.get("steps", []) or plan, float(e.get("t", 0) or 0)
+    return plan, plan_t
+
+
+def _found_check(text: str, plan: list) -> str:
+    from . import effort
+    from . import diagnose as dg
     texts = [p[0] for p in plan] or [c[1] for v in dg.CAUSES.values() for c in v[1]]
-    check = effort.match(text, texts)
+    return effort.match(text, texts)
+
+
+def _learn_minutes(text: str, brand: str, plan: Optional[list] = None, plan_t: float = 0.0) -> str:
+    """Вывод мастера про найденное -> минуты этой проверки в мастерской (effort.json марки).
+    Минуты - из текста («за 25 мин») или по журналу: от показа плана до вывода минус оценки
+    шагов плана до этого."""
+    from . import effort
+    if not brand:
+        return ""
+    if plan is None:
+        plan, plan_t = _last_plan()
+    check = _found_check(text, plan)
     if not check:
         return ""
     minutes, how = effort.minutes_in(text), "со слов"
@@ -3107,12 +3134,13 @@ def case_note(text: str, brand: str = "", about: str = "", general: bool = False
         general = True
     learned = ""
     if session.vin and not source.strip():
+        plan, plan_t = _last_plan()
         experience.note(session.home, session.vin, text)
-        experience.close_case(session.home, session.vin, text)
+        experience.close_case(session.home, session.vin, text, [p[0] for p in plan], _found_check(text, plan))
         out.append(f"к машине {session.vin}")
         try:
             learned = _learn_minutes(text, brand.strip().lower()
-                                     or experience.load(session.home, session.vin).get("brand", ""))
+                                     or experience.load(session.home, session.vin).get("brand", ""), plan, plan_t)
         except (OSError, ValueError):
             learned = ""
     if general:
