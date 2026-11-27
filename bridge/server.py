@@ -3044,7 +3044,8 @@ def next_step(symptoms: str = "") -> str:
         base = ("На этом протоколе (K-line / TP2.0) тесты моста по общему OBD не работают: блоки адресом - "
                 "read_dtcs / uds_read / live_record, параметры из базы - signals_find.")
         return base + ("\nОпыт прошлых машин: " + " | ".join(notes[:3]) if notes else "")
-    return brain.render(st, names, plans, can_obd, notes)
+    checks = {k: list(v[1]) for k, v in dg.CAUSES.items()}
+    return brain.render(st, names, plans, can_obd, notes, checks, session.home, brand)
 
 
 @server.tool(annotations=LOCAL_WRITE)

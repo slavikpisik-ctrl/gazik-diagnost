@@ -134,7 +134,8 @@ def pick(st: State, can_obd: bool = True) -> Tuple[Optional[str], List[Tuple[str
 
 
 def render(st: State, names: Dict[str, str], plans: Dict[str, List[str]], can_obd: bool = True,
-           notes: Optional[List[str]] = None) -> str:
+           notes: Optional[List[str]] = None, checks: Optional[Dict[str, list]] = None,
+           home=None, brand: str = "") -> str:
     if not st.diagnosed:
         return ("СЛЕДУЮЩИЙ ШАГ: diagnose(symptoms='<жалоба своими словами>') - коды, живые данные и "
                 "разбор; после него next_step скажет, какой тест дальше.")
@@ -160,4 +161,13 @@ def render(st: State, names: Dict[str, str], plans: Dict[str, List[str]], can_ob
     else:
         lines.append("СЛЕДУЮЩИЙ ШАГ: явных причин нет - уточни жалобу (когда проявляется: холодный/горячий, "
                      "ХХ/нагрузка) и снова diagnose, или запись поездки live_record(seconds=600).")
+    if checks and top:
+        from . import effort
+        steps, total = effort.plan(top, checks, names, home, brand)
+        if steps:
+            head = "ПЛАН РУКАМИ" + (" после теста" if test else "")
+            lines.append(f"{head} (выгоднее всего сначала: время / вероятность):")
+            lines += steps
+            lines.append(f"Если пройти всё: ~{total} мин" + (f" + тест ~{TESTS[test][0]} мин" if test else "")
+                         + ". Нашёл на каком-то шаге - дальше не надо: case_note(что нашли).")
     return "\n".join(lines)

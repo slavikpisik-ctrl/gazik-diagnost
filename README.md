@@ -41,7 +41,8 @@ The user interface and the AI's answers are in Russian.
 - **Signal databases:** the open OBDb database (400+ models, 170k parameters: odometer, tyres, gearbox,
   battery, climate...), so the bridge knows what to ask each module of a given model; opendbc for bus frames.
 - **Smart next step:** after each analysis and test the bridge re-scores the causes and says what to do
-  next: the cheapest test that best separates the leading causes.
+  next: the cheapest test that best separates the leading causes, plus a hands-on repair plan ordered
+  by minutes / probability, with lift / disassembly / tool flags and a total time.
 - **Experience:** the bridge remembers every car (how it connected, what modules support, conclusions)
   and gets faster with each connection; shared conclusions per make and engine.
 - **Volumetric efficiency test:** a wide-open-throttle pull - VE from the MAF per RPM band against norms:
