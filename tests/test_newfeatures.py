@@ -106,3 +106,28 @@ def test_service_find_cross_brand(tmp_path):
         assert "пока нет" in srv.service_find("throttle", module="7A0:7A8")
     finally:
         srv.session.detach()
+
+
+def test_procedure_reident_and_list(tmp_path):
+    import json as _j
+    from bridge import server as srv
+    from bridge.session import Session
+    shutil.copytree(Path(__file__).resolve().parent.parent / "brands", tmp_path / "brands")
+    learned = tmp_path / "brands" / "sim" / "learned"
+    learned.mkdir(parents=True, exist_ok=True)
+    (learned / "epb_old.json").write_text(_j.dumps({
+        "title": "EPB сервисный режим", "module": "7A0:7A8", "kind": "epb", "status": "verified",
+        "steps": [{"send": "31 01 0F 01", "say": "развести"}]}, ensure_ascii=False), encoding="utf-8")
+    srv.session = Session(tmp_path)
+    try:
+        srv.connect("sim", "leak")
+        before = srv.procedure_list("sim")
+        assert "Без паспорта блока" in before and "epb_old" in before
+        out = srv.procedure_reident("sim", "epb_old")
+        assert "Bosch" in out and "0265956123" in out
+        saved = _j.loads((learned / "epb_old.json").read_text(encoding="utf-8"))
+        assert saved["module_id"]["supplier"] == "Bosch"
+        after = srv.procedure_list("sim")
+        assert "блок Bosch" in after and "ищется по железу" in after
+    finally:
+        srv.session.detach()

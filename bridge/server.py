@@ -3603,7 +3603,17 @@ def procedure_list(brand: str) -> str:
     for p in items:
         bad = procs.problems(p, table)
         mark = "НЕЛЬЗЯ ЗАПУСКАТЬ: " + bad[0] if bad else procs.STATUS_RU.get(p.status, p.status)
-        lines.append(f"  {p.name}: {p.title} [{p.module or '?'}] - {mark}")
+        fp = p.module_id or {}
+        passport = ""
+        if fp.get("supplier") or fp.get("supplier_hw"):
+            passport = " · блок " + ", ".join(x for x in (fp.get("supplier"),
+                       fp.get("supplier_hw") and "№ " + fp["supplier_hw"]) if x) + " (ищется по железу)"
+        lines.append(f"  {p.name}: {p.title} [{p.module or '?'}] - {mark}{passport}")
+    without = [p.name for p in items if not (p.module_id or {}).get("supplier")
+               and not (p.module_id or {}).get("supplier_hw")]
+    if without:
+        lines.append("Без паспорта блока (не найдутся по железу на других марках): "
+                     + ", ".join(without) + ". На машине этой марки - procedure_reident(brand, name).")
     return "\n".join(lines)
 
 
@@ -3618,6 +3628,36 @@ def procedure_check(brand: str, name: str) -> str:
     verdict = ("Выполнять НЕЛЬЗЯ:\n  " + "\n  ".join(bad)) if bad else \
         "Проверка пройдена: процедуру можно запускать (procedure_run), если человек согласен."
     return procs.plan_text(proc, table) + "\n" + verdict
+
+
+@server.tool(annotations=LOCAL_WRITE)
+@_safe
+def procedure_reident(brand: str, name: str, module: str = "") -> str:
+    """Дописать паспорт блока (поставщик и номер по UDS F18A/F192) к УЖЕ записанной процедуре -
+    чтобы её находил service_find на других марках с таким же блоком. Старые процедуры (записаны
+    до версии 1.27) паспорта не имеют - подключись к машине этой марки и вызови это.
+
+    module: адрес блока '7A0:7A8', если у процедуры не записан модуль.
+    Только читает блок и дописывает паспорт в файл процедуры; машину не трогает.
+    """
+    from . import service_match as sm
+    t = session.need()
+    table = session.table(brand)
+    proc = procs.load(session.home, brand, name)
+    ref = module.strip() or proc.module
+    if not ref:
+        return "У процедуры не записан блок - укажи адрес: procedure_reident(brand, name, module='7A0:7A8')."
+    m = table.find(ref)
+    ids = _read_identity(t, m)
+    fp = sm.fingerprint(ids) if ids else {}
+    if not (fp.get("supplier") or fp.get("supplier_hw")):
+        return (f"Блок {m.label} не отдал номер поставщика (UDS F18A/F192) - по железу его не опознать. "
+                "На такой машине подбор между марками не выйдет, остаётся искать по марке.")
+    proc.module_id = fp
+    procs.save(session.home, brand, proc, overwrite=True)
+    who = ", ".join(x for x in (fp.get("supplier"), fp.get("supplier_hw") and "№ " + fp["supplier_hw"]) if x)
+    return (f"Паспорт блока записан к процедуре '{name}' ({who}). Теперь service_find найдёт её "
+            "на других марках с таким же блоком.")
 
 
 @server.tool(annotations=LOCAL_WRITE)

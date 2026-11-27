@@ -271,11 +271,11 @@ def list_all(home: Path, brand: str) -> List[Procedure]:
     return out
 
 
-def save(home: Path, brand: str, proc: Procedure) -> Path:
+def save(home: Path, brand: str, proc: Procedure, overwrite: bool = False) -> Path:
     root = folder(home, brand)
     root.mkdir(parents=True, exist_ok=True)
     path = root / (safe_name(proc.name) + ".json")
-    if path.exists():
+    if path.exists() and not overwrite:
         raise ProcedureError(f"процедура '{path.stem}' уже есть: выбери другое имя")
     path.write_text(json.dumps(proc.to_json(), ensure_ascii=False, indent=2) + "\n",
                     encoding="utf-8")
