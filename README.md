@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/logo.svg" alt="Gazik Diagnost: a snake-shaped cable connects a car and a laptop" width="720">
+</p>
+
 # Gazik Diagnost (Газик Диагност)
 
 **An AI car diagnostician: a bridge between an AI model and a real car through an OBD diagnostic adapter.**

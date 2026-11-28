@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-label="Газик Диагност: иконка, змея-кабель с OBD-разъёмом">
+<title>Газик Диагност</title>
+<rect width="512" height="512" rx="112" fill="#1b2128"></rect>
+<path d="M256 250 C256 320 150 310 150 370 C150 430 300 440 360 410" fill="none" stroke="#f07800" stroke-width="58" stroke-linecap="round"></path>
+<path d="M256 250 C256 320 150 310 150 370 C150 430 300 440 360 410" fill="none" stroke="#1d9a53" stroke-width="58" stroke-dasharray="26 34" stroke-dashoffset="-40"></path>
+<g transform="translate(390 395) rotate(-26.6)">
+<rect x="-26" y="-32" width="70" height="64" rx="10" fill="#3a4550" stroke="#0b0d0f" stroke-width="4"></rect>
+<path d="M-4 -16 L32 -16 L26 16 L2 16 Z" fill="#15181b" stroke="#f07800" stroke-width="3" stroke-linejoin="round"></path>
+<g fill="#f07800"><circle cx="4" cy="-7" r="2.4"></circle><circle cx="11" cy="-7" r="2.4"></circle><circle cx="18" cy="-7" r="2.4"></circle><circle cx="25" cy="-7" r="2.4"></circle><circle cx="8" cy="6" r="2.4"></circle><circle cx="15" cy="6" r="2.4"></circle><circle cx="22" cy="6" r="2.4"></circle></g>
+</g>
+<ellipse cx="256" cy="190" rx="96" ry="80" fill="#f07800"></ellipse>
+<circle cx="196" cy="216" r="13" fill="#ffb366" opacity="0.55"></circle>
+<circle cx="316" cy="216" r="13" fill="#ffb366" opacity="0.55"></circle>
+<ellipse cx="220" cy="176" rx="27" ry="29" fill="#ffffff"></ellipse>
+<ellipse cx="292" cy="176" rx="27" ry="29" fill="#ffffff"></ellipse>
+<circle cx="224" cy="182" r="14" fill="#15181b"></circle>
+<circle cx="296" cy="182" r="14" fill="#15181b"></circle>
+<circle cx="231" cy="174" r="5" fill="#ffffff"></circle>
+<circle cx="303" cy="174" r="5" fill="#ffffff"></circle>
+<path d="M256 240 L256 286 M256 286 L243 302 M256 286 L269 302" fill="none" stroke="#0b0d0f" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"></path>
+<path d="M256 240 L256 286 M256 286 L243 302 M256 286 L269 302" fill="none" stroke="#d52a1f" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"></path>
+<path d="M214 224 Q256 252 298 224" fill="none" stroke="#15181b" stroke-width="7" stroke-linecap="round"></path>
+</svg>
