@@ -23,6 +23,22 @@ def test_leak_flow_on_sim(s):
     after = s.next_step()
     assert "mixture_test: vacuum_leak" in after, after
     assert "Подсос воздуха" in after.split("Главные причины сейчас:")[1].split(";")[0]
+    step = next(line for line in after.splitlines() if line.startswith("СЛЕДУЮЩИЙ ШАГ"))
+    assert "Осмотр и прослушка впуска" in step
+    assert "_test()" not in step
+
+
+@pytest.mark.parametrize("verdicts", [["fuel_delivery"], ["vacuum_leak", "fuel_delivery"], []])
+def test_latest_mixture_result_can_reopen_other_causes(verdicts):
+    st = brain.State(causes={"vacuum_leak": 9, "maf_under": 6}, diagnosed=True,
+                     done=[("mixture_test", ["vacuum_leak"]), ("mixture_test", verdicts)])
+    assert brain.pick(st)[0] == "ve_test"
+
+
+def test_leak_result_with_tied_causes_keeps_discriminating_test():
+    st = brain.State(causes={"vacuum_leak": 2, "maf_under": 8}, diagnosed=True,
+                     done=[("mixture_test", ["vacuum_leak"])])
+    assert brain.pick(st)[0] == "ve_test"
 
 
 def test_effects_move_scores():
