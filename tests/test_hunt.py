@@ -72,3 +72,65 @@ def test_hunt_needs_scan(s):
     except Exception as exc:                       # noqa: BLE001 - _safe может и вернуть текст
         out = str(exc)
     assert "сначала param_scan" in out, out
+
+
+def test_scan_does_not_block_other_tools(s, home, monkeypatch):
+    """Перебор держит замок адаптера на запрос, а не на всё время: другой инструмент
+    не ждёт конца перебора (на живой машине вызов обрывался, мост перезапускали, итог терялся)."""
+    import time
+    s.connect("sim")
+    tr = srv.session.transport
+    fast = tr.request
+
+    def slow(*a, **kw):                            # как живой блок: ~5 ответов в секунду не нужно,
+        time.sleep(0.01)                           # хватит, чтобы перебор шёл десятки секунд
+        return fast(*a, **kw)
+    monkeypatch.setattr(tr, "request", slow)
+    s.param_scan("sim", "engine", "0100-0FFF")
+    time.sleep(0.3)
+    t0 = time.monotonic()
+    out = s.uds_read("sim", "engine", "22 F1 90")
+    took = time.monotonic() - t0
+    assert "ЗАНЯТО" not in out and took < 5, (took, out)
+    first = s.job_status(wait_seconds=0)
+    assert "идёт" in first, first
+    s.job_status(stop=True)
+
+
+def test_scan_saves_as_it_goes(s, home, monkeypatch):
+    """Найденное пишется в файл по ходу: перезапуск моста посреди перебора его не теряет."""
+    import time
+    monkeypatch.setattr(srv.ScanJob, "SAVE_EVERY", 0.0)
+    s.connect("sim")
+    s.param_scan("sim", "engine", "0100-0FFF")
+    path = hunt.scan_path(home, "sim", 0x7E0)
+    for _ in range(100):
+        if path.is_file() and "22 0110" in json.loads(path.read_text("utf-8")).get("found", {}):
+            break
+        time.sleep(0.1)
+    data = json.loads(path.read_text("utf-8"))
+    assert "22 0110" in data["found"], data
+    s.job_status(stop=True)
+
+
+def test_busy_adapter_answers_instead_of_hanging(s, home, monkeypatch):
+    """Адаптер держит долгая работа - инструмент честно говорит «занято», а не висит."""
+    import threading
+    monkeypatch.setattr(srv, "IO_WAIT", 0.2)
+    s.connect("sim")
+    held, release = threading.Event(), threading.Event()
+
+    def hold():
+        with srv.session.io:
+            held.set()
+            release.wait(5)
+    th = threading.Thread(target=hold)
+    th.start()
+    held.wait(2)
+    try:
+        out = s.uds_read("sim", "engine", "22 F1 90")
+    finally:
+        release.set()
+        th.join(5)
+    assert out.startswith("ЗАНЯТО"), out
+    assert "ЗАНЯТО" not in s.uds_read("sim", "engine", "22 F1 90")

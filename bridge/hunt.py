@@ -63,10 +63,13 @@ def parse_ranges(text: str, kwp: bool) -> List[int]:
 
 def scan(ask: Callable[[bytes], bytes], ids: Sequence[int], kwp: bool,
          should_stop: Callable[[], bool] = lambda: False,
-         progress: Callable[[str], None] = lambda text: None) -> dict:
-    """Перебрать идентификаторы. Вернуть {'found': {key: hex}, 'locked': [...], 'asked': n, 'stopped': ...}."""
-    found: Dict[str, str] = {}
-    locked: List[str] = []
+         progress: Callable[[str], None] = lambda text: None,
+         found: Optional[Dict[str, str]] = None, locked: Optional[List[str]] = None) -> dict:
+    """Перебрать идентификаторы. Вернуть {'found': {key: hex}, 'locked': [...], 'asked': n, 'stopped': ...}.
+    found / locked - свои контейнеры: в них видно найденное по ходу (фоновый перебор сохраняет его
+    кусками - если мост перезапустят посреди перебора, сделанное не пропадёт)."""
+    found = {} if found is None else found
+    locked = [] if locked is None else locked
     silent = 0
     stopped = ""
     for n, ident in enumerate(ids, 1):

@@ -15,6 +15,7 @@ import os
 import sys
 import re
 import time
+from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 from mcp.server.mcpserver import MCPServer
@@ -75,11 +76,14 @@ def _safe(fn=None, *, lock: bool = True):
     def deco(fn):
         @functools.wraps(fn)
         def wrapper(*args, **kwargs) -> str:
+            got = False
             try:
                 if not lock:
                     return fn(*args, **kwargs)
-                with session.io:                 # один разговор с адаптером за раз
-                    return fn(*args, **kwargs)
+                got = session.io.acquire(timeout=IO_WAIT)     # один разговор с адаптером за раз
+                if not got:
+                    return "ЗАНЯТО: " + _busy_text()
+                return fn(*args, **kwargs)
             except (ToolError, BrandError, ProcedureError) as exc:
                 return f"ОШИБКА: {exc}"
             except NoResponse as exc:
@@ -88,8 +92,25 @@ def _safe(fn=None, *, lock: bool = True):
                 return f"ОШИБКА СВЯЗИ: {exc}"
             except ValueError as exc:
                 return f"ОШИБКА В ЗАПРОСЕ: {exc}"
+            finally:
+                if got:
+                    session.io.release()
         return wrapper
     return deco(fn) if fn is not None else deco
+
+
+# Сколько инструмент ждёт адаптер, если его держит фоновая работа (процедура, запись).
+# Дольше нельзя: приложение Claude обрывает вызов через ~60 с, а мост после обрыва перезапускают.
+IO_WAIT = 25.0
+
+
+def _busy_text() -> str:
+    job = session.job
+    if job is not None and getattr(job, "active", False) and not job.finished.is_set():
+        what = getattr(job, "title", "") or "фоновая работа"
+        return (f"адаптер занят: {what}. Ход - job_status(), остановить - job_status(stop=True); "
+                "или подожди и повтори.")
+    return "адаптер занят другим запросом. Подожди минуту и повтори."
 
 
 def _volts(transport: Transport) -> str:
@@ -976,12 +997,41 @@ class ScanJob(Job):
         self.now = "начало"
         self.text = ""
 
+    SAVE_EVERY = 20.0          # с, как часто сохранять найденное по ходу
+
+    def _ask(self, req: bytes) -> bytes:
+        """Один запрос под замком адаптера. Замок берём на запрос, а не на весь перебор:
+        иначе любой другой инструмент ждёт все 10 минут, приложение обрывает вызов и мост
+        перезапускают вместе с перебором."""
+        while True:
+            if self.stop_event.is_set():
+                raise NoResponse("перебор остановлен")
+            if session.transport is not self.t:
+                self.detached = True
+                self.stop_event.set()
+                raise NoResponse("адаптер переподключили")
+            if session.capture is not None and session.capture.active:
+                time.sleep(0.5)                     # идёт запись чужого сканера - в эфир не лезем
+                continue
+            if session.io.acquire(timeout=2.0):
+                try:
+                    return self.t.request(self.tx, self.rx, req, 0.5)
+                finally:
+                    session.io.release()
+                    time.sleep(0.002)               # замок не честный: даём ждущему инструменту успеть
+
+    def _write(self, path: Path, old: dict, res: dict) -> None:
+        data = dict(res)
+        data["found"] = {**old, **res["found"]}       # прошлые переборы других диапазонов не теряем
+        data.update({"t": time.strftime("%Y-%m-%d %H:%M"), "module": self.m.key, "kwp": self.kwp})
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+        os.replace(tmp, path)
+
     def run(self) -> None:
         from . import hunt
-        with session.io:
-            res = hunt.scan(lambda req: self.t.request(self.tx, self.rx, req, 0.5), self.ids, self.kwp,
-                            self.stop_event.is_set, lambda text: setattr(self, "now", text))
-        res.update({"t": time.strftime("%Y-%m-%d %H:%M"), "module": self.m.key, "kwp": self.kwp})
+        self.detached = False
         path = hunt.scan_path(session.home, self.brand, self.m.tx)
         old = {}
         if path.is_file():
@@ -989,9 +1039,26 @@ class ScanJob(Job):
                 old = json.loads(path.read_text(encoding="utf-8")).get("found", {})
             except (OSError, ValueError):
                 old = {}
-        res["found"] = {**old, **res["found"]}         # прошлые переборы других диапазонов не теряем
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(res, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+        found: Dict[str, str] = {}
+        locked_ids: List[str] = []
+        last = [time.time()]
+
+        def progress(text: str) -> None:
+            self.now = text
+            if time.time() - last[0] >= self.SAVE_EVERY:
+                last[0] = time.time()
+                try:
+                    self._write(path, old, {"found": dict(found), "locked": list(locked_ids),
+                                            "asked": None, "stopped": "перебор не дошёл до конца"})
+                except OSError:
+                    pass
+
+        res = hunt.scan(self._ask, self.ids, self.kwp, self.stop_event.is_set, progress,
+                        found=found, locked=locked_ids)
+        if self.detached:
+            res["stopped"] = "адаптер переподключили посреди перебора"
+        self._write(path, old, res)
+        res["found"] = {**old, **res["found"]}
         n = len(res["found"])
         lines = [f"Перебор {self.m.label}: спросил {res['asked']}, отвечают {n}"
                  + (f" ({res['stopped']})" if res["stopped"] else "") + "."]
