@@ -2364,16 +2364,24 @@ def service_find(system: str, module: str = "", brand: str = "") -> str:
     if seen_fp is None:
         return ("Блок не отдал паспорт (номер поставщика по UDS F192) - по железу подобрать нельзя. "
                 "Останется записать функцию со сканера, который эту машину умеет: procedure_draft.")
+    from . import catalog
+    catalog.record(session.home, seen_fp, folder, "read", kind=system.lower().strip())
+    places = catalog.where(session.home, seen_fp, exclude=folder)
+    places_line = ("Такой же блок встречается ещё на: "
+                   + ", ".join(f"{b} ({s})" for b, s in places[:6]) + ".") if places else ""
     who = ", ".join(x for x in (seen_fp.get("supplier"),
                                 seen_fp.get("supplier_hw") and "№ " + seen_fp["supplier_hw"]) if x)
     if not best:
+        tail = (" " + places_line + " Там можно записать функцию - дальше подтянется и сюда.") if places else ""
         return (f"Блок опознан ({who}), но процедуры «{system}» для такого же блока в базе пока нет. "
                 "Запиши её со сканера на любой машине с этим же блоком (procedure_draft) - дальше "
-                "сработает и на этой, даже если её марки нет в словаре.")
+                "сработает и на этой, даже если её марки нет в словаре." + tail)
     lines = [f"Блок на машине: {who}. Нашёл записанную функцию для ТАКОГО ЖЕ блока:"]
     for f in best:
         lines.append(f"  • {f['title']} (записана на марке {f['brand']}, {f['why']}, {f['status']}) - "
                      f"procedure_run(brand='{f['brand']}', name='{f['name']}', reason='...')")
+    if places_line:
+        lines.append(places_line)
     lines.append("СНАЧАЛА procedure_check. Тормоз - машина на подъёмнике, колёса сняты. После замены "
                  "колодок верни блок в рабочий режим (возврат есть в самой процедуре).")
     lines.append("Это запись с реального сканера на таком же блоке, а не выдуманная команда - но блок "
@@ -3655,9 +3663,29 @@ def procedure_reident(brand: str, name: str, module: str = "") -> str:
                 "На такой машине подбор между марками не выйдет, остаётся искать по марке.")
     proc.module_id = fp
     procs.save(session.home, brand, proc, overwrite=True)
+    from . import catalog
+    catalog.record(session.home, fp, brand, "recorded", kind=proc.kind or "")
     who = ", ".join(x for x in (fp.get("supplier"), fp.get("supplier_hw") and "№ " + fp["supplier_hw"]) if x)
     return (f"Паспорт блока записан к процедуре '{name}' ({who}). Теперь service_find найдёт её "
             "на других марках с таким же блоком.")
+
+
+@server.tool(annotations=READ)
+@_safe
+def block_catalog(system: str = "") -> str:
+    """Каталог «какой блок на каких марках стоит» - копится из записанных функций и чтений service_find.
+    Видно, где один и тот же блок (Bosch/TRW...) и откуда функция подтянется. system - фильтр: epb, dpf..."""
+    from . import catalog
+    rows = catalog.summary(session.home, system.lower().strip())
+    if not rows:
+        return ("Каталог блоков пока пуст. Он наполняется сам: записал функцию (procedure_draft/"
+                "procedure_reident) или вызвал service_find на машине - блок попадает в каталог.")
+    lines = ["Каталог блоков (кто где стоит):"]
+    for r in rows:
+        who = " ".join(x for x in (r["supplier"], r["hw"] and "№ " + r["hw"], r["name"] and f"«{r['name']}»",
+                                   r["kind"] and f"[{r['kind']}]") if x)
+        lines.append(f"  {who or '(без номера)'}: " + ", ".join(f"{b} - {s}" for b, s in r["brands"]))
+    return "\n".join(lines)
 
 
 @server.tool(annotations=LOCAL_WRITE)

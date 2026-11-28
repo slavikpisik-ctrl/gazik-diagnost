@@ -131,3 +131,39 @@ def test_procedure_reident_and_list(tmp_path):
         assert "блок Bosch" in after and "ищется по железу" in after
     finally:
         srv.session.detach()
+
+
+def test_catalog_record_where_summary(tmp_path):
+    from bridge import catalog, service_match as sm
+    fp = sm.fingerprint({"supplier_id": "Bosch", "supplier_hw": "0265956123", "system_name": "EPB"})
+    catalog.record(tmp_path, fp, "vw", "recorded", kind="epb")
+    catalog.record(tmp_path, fp, "sim", "read", kind="epb")
+    catalog.record(tmp_path, fp, "vw", "read")           # не понижает recorded
+    w = catalog.where(tmp_path, fp, exclude="sim")
+    assert w == [("vw", "есть запись функции")]
+    rows = catalog.summary(tmp_path, "epb")
+    assert rows and rows[0]["supplier"] == "Bosch" and len(rows[0]["brands"]) == 2
+    assert catalog.summary(tmp_path, "dpf") == []
+
+
+def test_service_find_lists_other_makes(tmp_path):
+    import json as _j
+    from bridge import server as srv
+    from bridge.session import Session
+    shutil.copytree(Path(__file__).resolve().parent.parent / "brands", tmp_path / "brands")
+    vw = tmp_path / "brands" / "vw" / "learned"
+    vw.mkdir(parents=True, exist_ok=True)
+    (vw / "epb_service.json").write_text(_j.dumps({
+        "title": "EPB развести колодки", "module": "7A0:7A8", "kind": "epb", "status": "verified",
+        "module_id": {"supplier": "Bosch", "supplier_hw": "0265956123", "name": "EPB"},
+        "steps": [{"send": "31 01 0F 01", "say": "развести"}]}, ensure_ascii=False), encoding="utf-8")
+    srv.session = Session(tmp_path)
+    try:
+        srv.connect("sim", "leak")
+        srv.obd_scan()                              # читает VIN -> марка машины известна
+        out = srv.service_find("epb", module="7A0:7A8")
+        assert "встречается ещё на: vw" in out
+        cat = srv.block_catalog("epb")
+        assert "Bosch" in cat and "sim" in cat     # чтение записалось в каталог
+    finally:
+        srv.session.detach()

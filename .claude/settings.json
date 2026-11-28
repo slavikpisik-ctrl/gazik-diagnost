@@ -42,6 +42,7 @@
       "mcp__gazik__car_info",
       "mcp__gazik__service_find",
       "mcp__gazik__procedure_reident",
+      "mcp__gazik__block_catalog",
       "mcp__gazik__learn_label",
       "mcp__gazik__signals_find",
       "mcp__gazik__signals_read",
