@@ -65,6 +65,9 @@ class SimEcu:
         self.writable: Set[int] = set()
         self.seed = b"\x12\x34\x56\x78"
         self.kwp_ident: Optional[bytes] = None   # ответ на Toyota KWP 1A 88 01 (если блок старый)
+        self.obd_physical = True                 # отвечает ли на общий OBD адресно (7E0), а не только на 7DF
+        self.calid: Optional[bytes] = None       # OBD 09 04 - номер калибровки
+        self.cvn: Optional[bytes] = None         # OBD 09 06 - контрольная сумма калибровки (4 байта)
         self.session = 0x01
         self.unlocked = False
         self.muted = False
@@ -166,8 +169,8 @@ class SimEcu:
                 return [bytes([0x42, pid, req[2]]) + self.freeze[pid]]
             return neg(0x12)
         if sid in (0x01, 0x03, 0x04, 0x07, 0x09, 0x0A):
-            if not self.obd:
-                return neg(0x11)
+            if not self.obd or (not functional and not self.obd_physical):
+                return neg(0x11)                 # Changan UAES: общий OBD только общим запросом 7DF
             return self._obd(req, neg)
         if sid == 0x3E:
             if len(req) > 1 and req[1] & 0x80:
@@ -293,7 +296,11 @@ class SimEcu:
             if len(req) >= 2 and req[1] == 0x02 and self.vin:
                 return [b"\x49\x02\x01" + self.vin.encode("ascii")]
             if len(req) >= 2 and req[1] == 0x00 and self.vin:
-                return [b"\x49\x00\x40\x00\x00\x00"]
+                return [b"\x49\x00" + bytes([0x40 | (0x14 if self.calid else 0)]) + b"\x00\x00\x00"]
+            if len(req) >= 2 and req[1] == 0x04 and self.calid:
+                return [b"\x49\x04\x01" + self.calid[:16].ljust(16, b"\x00")]
+            if len(req) >= 2 and req[1] == 0x06 and self.cvn:
+                return [b"\x49\x06\x01" + self.cvn[:4]]
             return []
         if mode == 0x04:
             self.obd_stored.clear()
@@ -429,6 +436,15 @@ def _dpf_regen(ecu: SimEcu, sub: int, params: bytes) -> bytes:
 
 
 def _engine(vin: str, part: bytes, name: bytes) -> SimEcu:
+    ecu = _engine_ecu(vin, part, name)
+    ecu.calid = b"SIMCAL0042"
+    ecu.cvn = b"\x1A\x2B\x3C\x4D"
+    ecu.dids[0xF18B] = b"\x20\x23\x11\x02"           # сделан 02.11.2023 (BCD)
+    ecu.dids[0xF184] = b"\x17\x0B\x09\x00\x00\x00\x00"   # прошит на заводе 09.11.2023 (числами)
+    return ecu
+
+
+def _engine_ecu(vin: str, part: bytes, name: bytes) -> SimEcu:
     return SimEcu(
         "engine", 0x7E0, 0x7E8, obd=True, vin=vin, slow_clear=True,
         dids={0xF190: vin.encode("ascii"), 0xF187: part, 0xF189: b"0042",

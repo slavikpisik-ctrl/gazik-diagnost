@@ -1,0 +1,79 @@
+"""Прошивка блока (1.32): версия, CALID/CVN, отметки прошивки, сравнение с базой мастерской."""
+from datetime import date
+
+import pytest
+
+from bridge import firmware as fw
+from bridge import server as srv
+from bridge.session import Session
+
+
+@pytest.fixture
+def s(home, monkeypatch):
+    monkeypatch.setattr(srv, "session", Session(home))
+    yield srv
+    srv.session.detach()
+
+
+def test_parse_obd09():
+    assert fw.parse_calids([bytes.fromhex("490401") + b"SIMCAL0042".ljust(16, b"\0")]) == ["SIMCAL0042"]
+    assert fw.parse_cvns([bytes.fromhex("490601176340D3")]) == ["176340D3"]
+    assert fw.parse_cvns([bytes.fromhex("490602AABBCCDD11223344")]) == ["AABBCCDD", "11223344"]
+
+
+def test_changan_dates_and_factory_mark():
+    """Как на живом Changan 2024: изготовлен 16.02.2024 (BCD), отпечаток 18 02 17 = 23.02.2024 числами."""
+    v = {0xF18B: bytes.fromhex("20240216"), 0xF184: bytes.fromhex("18021700000000")}
+    assert fw.made_date(v) == date(2024, 2, 16)
+    assert fw.programmed(v) == (date(2024, 2, 23), False)
+    assert fw.show(0xF184, v[0xF184], fw.made_date(v)) == "23.02.2024, код сканера пустой"
+    assert "заводская" in fw.factory_only(v) and fw.reflash_note(v) is None
+
+
+def test_reflash_seen():
+    v = {0xF18B: bytes.fromhex("20230105"), 0xF199: bytes.fromhex("20240610"), 0xF198: b"DLR4711\0"}
+    note = fw.reflash_note(v)
+    assert note and "перешивали" in note and "10.06.2024" in note
+    assert fw.factory_only(v) is None
+
+
+def test_verdict_against_workshop_base(tmp_path):
+    a, b, c = "LS5A2DKE0RA000001", "LS5A2DKE0RA000002", "LS5A2DKE0RA000003"
+    before = fw.remember(tmp_path, "Changan", "engine", "CAL1", "AAAA0001", a)
+    assert "впервые" in " ".join(fw.verdict(before, "AAAA0001", a))
+    before = fw.remember(tmp_path, "Changan", "engine", "CAL1", "AAAA0001", b)
+    assert "признаков правки нет" in " ".join(fw.verdict(before, "AAAA0001", b))
+    before = fw.remember(tmp_path, "Changan", "engine", "CAL1", "BBBB0002", c)
+    assert "ВНИМАНИЕ" in " ".join(fw.verdict(before, "BBBB0002", c))
+    before = fw.remember(tmp_path, "Changan", "engine", "CAL1", "CCCC0003", a)      # та же машина, другая сумма
+    assert "между визитами" in " ".join(fw.verdict(before, "CCCC0003", a))
+    assert a not in (tmp_path / "learned" / "firmware.json").read_text("utf-8")   # VIN в файл не пишем
+
+
+def test_firmware_tool_on_sim(s):
+    s.connect("sim")
+    s.obd_scan()
+    out = s.firmware()
+    assert "SIMCAL0042" in out and "1A2B3C4D" in out, out
+    assert "версия ПО (F189): 0042" in out and "09.11.2023, код сканера пустой" in out, out
+    assert "впервые" in out and "заводская" in out, out
+    car = s.session.transport.car
+    car.ecu("engine").cvn = b"\x99\x99\x99\x99"
+    s.session.vin = "XSIMCAR0000000002"
+    out2 = s.firmware()
+    assert "ВНИМАНИЕ" in out2 and "99999999" in out2, out2
+
+
+def test_cleared_per_block_and_live_prefers_engine(s):
+    """На общий запрос «пробег после сброса» отвечают и мотор, и коробка - показываем оба, мотор первым."""
+    from bridge.transports.sim import SimEcu
+    s.connect("sim")
+    car = s.session.transport.car
+    car.ecus.append(SimEcu("gearbox", 0x7E1, 0x7E9, obd=True,
+                           obd_pids={0x31: b"\xAC\x8F", 0x30: b"\x85", 0x00: b"\x00\x00\x00\x00"}))
+    car.ecu("engine").obd_pids[0x31] = b"\xBD\x18"
+    car.ecu("engine").obd_physical = False          # как Changan: адресно 01 xx -> 7F 01 11
+    out = s.obd_scan()
+    assert "мотор - 48 408 км назад" in out and "коробка - 44 175 км назад" in out, out
+    live = s.obd_live("31")
+    assert "48408" in live and "коробка: 44175" in live, live

@@ -574,14 +574,33 @@ def obd_scan() -> str:
             lines += [f"  {dtc_text.with_text(c)}" for c in codes]
     all_codes = sorted(set(all_codes))
 
-    def _pid1(pid: int):
-        for _, pl in _obd(t, bytes([0x01, pid])):
-            if len(pl) > 2:
-                got = obd2.decode_pid(pid, pl[2:])
-                if got:
-                    return got[1]
-        return None
-    warn, reasons = obd2.cleared_assess(_pid1(0x31), _pid1(0x30), _pid1(0x4E), not_ready_total)
+    def _per(pid: int) -> Dict[int, float]:
+        res: Dict[int, float] = {}
+        for cid, d in _pid_per_ecu(t, pid, 1.0):
+            got = obd2.decode_pid(pid, d)
+            if got:
+                res[cid] = got[1]
+        return res
+    dist, warm, mins = _per(0x31), _per(0x30), _per(0x4E)
+    cleared = []
+    for cid in sorted(set(dist) | set(mins), key=lambda c: (c != 0x7E8, c)):
+        parts = []
+        if cid in dist:
+            parts.append(f"{dist[cid]:,.0f} км назад".replace(",", " "))
+        if cid in mins:
+            parts.append(f"{mins[cid] / 60:.0f} ч работы назад" if mins[cid] < 65535 else "давно")
+        if cid in warm:
+            parts.append(f"прогревов после: {warm[cid]:g}" + ("+" if warm[cid] >= 255 else ""))
+        cleared.append(f"{_ecu_name(cid)} - " + ", ".join(parts))
+    if cleared:
+        lines.append("Ошибки последний раз стирали: " + "; ".join(cleared) + ".")
+    # «недавно стёрты» - если хоть один блок так говорит (раньше смотрели первый ответивший)
+    worst = min(dist, key=lambda c: dist[c]) if dist else None
+    warn, reasons = obd2.cleared_assess(dist.get(worst) if worst is not None else None,
+                                        warm.get(worst) if worst is not None else (min(warm.values()) if warm else None),
+                                        min(mins.values()) if mins else None, not_ready_total)
+    if warn and worst is not None and len(dist) > 1:
+        reasons = [f"{_ecu_name(worst)}: " + r if i == 0 else r for i, r in enumerate(reasons)]
     if warn:
         nr = f"; мониторы не готовы: {', '.join(not_ready_names)}" if not_ready_names else ""
         lines.append("ВНИМАНИЕ: коды, похоже, недавно стёрты (" + ", ".join(reasons) + nr + "). "
@@ -634,10 +653,11 @@ def obd_live(pids: str = "") -> str:
     lines = []
     for pid in wanted:
         data = got.get(pid)
-        if data is None:
-            answers = _obd(t, bytes([0x01, pid]), 0.4)
-            answers = [p for _, p in answers if len(p) >= 3 and p[0] == 0x41 and p[1] == pid]
-            data = answers[0][2:] if answers else None
+        others: List[Tuple[int, bytes]] = []
+        if data is None:                    # общий запрос: отвечают и мотор, и коробка - мотор первым
+            per = _pid_per_ecu(t, pid, 0.4)
+            data = per[0][1] if per else None
+            others = [(cid, d) for cid, d in per[1:] if d != data]
         if data is None:
             lines.append(f"  {pid:02X}: не поддерживается")
             continue
@@ -646,8 +666,31 @@ def obd_live(pids: str = "") -> str:
             lines.append(f"  {pid:02X}: {hexs(data)} (расшифровки нет)")
         else:
             name, value, unit = decoded
-            lines.append(f"  {name}: {value:g} {unit}".rstrip())
+            extra = ""
+            if others:
+                alt = []
+                for cid, d in others:
+                    dec = obd2.decode_pid(pid, d)
+                    alt.append(f"{_ecu_name(cid)}: " + (f"{dec[1]:g} {dec[2]}".rstrip() if dec else hexs(d)))
+                extra = " (" + "; ".join(alt) + ")"
+            lines.append(f"  {name}: {value:g} {unit}".rstrip() + extra)
     return "Живые данные (OBD-II):\n" + "\n".join(lines)
+
+
+def _ecu_name(cid: int) -> str:
+    """Кто ответил на общий OBD: 7E8 - мотор, 7E9 - коробка (ISO 15765-4), остальные - адресом."""
+    return {0x7E8: "мотор", 0x7E9: "коробка"}.get(cid, f"блок {cid:03X}")
+
+
+def _pid_per_ecu(t: Transport, pid: int, timeout: float = 0.4) -> List[Tuple[int, bytes]]:
+    """Ответы на 01 <pid> от каждого блока: [(адрес, данные)], мотор (7E8) первым.
+    Раньше брался первый пришедший ответ - на Changan им оказалась коробка («пробег после
+    сброса» коробки выдавался за моторный)."""
+    out: Dict[int, bytes] = {}
+    for cid, p in _obd(t, bytes([0x01, pid]), timeout):
+        if len(p) >= 3 and p[0] == 0x41 and p[1] == pid and cid not in out:
+            out[cid] = p[2:]
+    return sorted(out.items(), key=lambda kv: (kv[0] != 0x7E8, kv[0]))
 
 
 LIVE_DIR = "live"
@@ -3795,6 +3838,106 @@ def block_catalog(system: str = "") -> str:
         who = " ".join(x for x in (r["supplier"], r["hw"] and "№ " + r["hw"], r["name"] and f"«{r['name']}»",
                                    r["kind"] and f"[{r['kind']}]") if x)
         lines.append(f"  {who or '(без номера)'}: " + ", ".join(f"{b} - {s}" for b, s in r["brands"]))
+    return "\n".join(lines)
+
+
+@server.tool(annotations=READ)
+@_safe
+def firmware(brand: str = "", module: str = "engine") -> str:
+    """Прошивка блока: какая версия и не правили ли её (тюнинг, «отключения»). Только чтение.
+
+    Читает номер калибровки и её контрольную сумму (OBD режим 09: CALID и CVN - сумму блок
+    считает сам по своей калибровке), версии и номера ПО, отметки прошивки и даты (UDS F180-F199:
+    когда шили, каким сканером), и когда последний раз стирали ошибки этого блока.
+    CVN сравнивает с такими же машинами из базы мастерской: тот же CALID, а сумма другая - правили.
+    Заводского справочника CVN нет: первый раз мост только запоминает.
+    brand: словарь марки (пусто - по VIN). module: блок, по умолчанию мотор ('gearbox' - коробка).
+    """
+    from . import firmware as fw
+    t = session.need()
+    if _tp20(t):
+        raise ToolError("в режиме TP2.0 (старые VAG) номер и версию ПО показывает scan_modules (опознание блока)")
+    vin = session.vin
+    if not vin:
+        vin = obd2.decode_vin([p for _, p in _obd(t, b"\x09\x02", 2.0)], t.is_can)
+        if vin:
+            session.vin = vin
+    make, folder = obd2.brand_from_vin(vin) if vin else ("", "")
+    folder = brand.strip().lower() or folder
+    key = module.strip().lower()
+    m: Optional[Module] = None
+    if folder and folder in available_brands(session.home):
+        table = session.table(folder)
+        table.apply(t)
+        try:
+            m = table.find(module)
+        except BrandError:
+            m = None
+    if m is None:
+        if key in ("engine", "мотор", "двигатель", ""):
+            m = Module("engine", "Двигатель", 0x7E0, 0x7E8)
+        elif key in ("gearbox", "коробка", "акпп", "tcu"):
+            m = Module("gearbox", "Коробка передач", 0x7E1, 0x7E9)
+        else:
+            raise ToolError(f"блок '{module}' не нашёл: укажи марку (brand) или адреса 'tx:rx'")
+    lines = [f"Прошивка: {m.label}"]
+    # --- OBD режим 09: калибровка и её контрольная сумма (только у блоков общего OBD)
+    calids: List[str] = []
+    cvns: List[str] = []
+    obd_rx = (0x7E8 <= m.rx <= 0x7EF) if t.is_can else m.key == "engine"
+    if obd_rx:
+        def mine(rows):
+            return [p for cid, p in rows if not t.is_can or cid == m.rx]
+        calids = fw.parse_calids(mine(_obd(t, b"\x09\x04", 2.0)), t.is_can)
+        cvns = fw.parse_cvns(mine(_obd(t, b"\x09\x06", 4.0)), t.is_can)
+        lines.append("  Номер калибровки (CALID): " + (", ".join(calids) or "не отдаёт"))
+        lines.append("  Контрольная сумма калибровки (CVN): " + (", ".join(cvns) or "не отдаёт"))
+        per = {cid: d for cid, d in _pid_per_ecu(t, 0x31, 1.0)}
+        if m.rx in per or (not t.is_can and per):
+            got = obd2.decode_pid(0x31, per.get(m.rx) or next(iter(per.values())))
+            if got:
+                lines.append(f"  Ошибки этого блока стирали: {got[1]:,.0f} км назад".replace(",", " "))
+    # --- UDS F180-F199: версии, отметки прошивки, даты
+    values: Dict[int, bytes] = {}
+    if not _kline(t):
+        tx, rx = _target(t, m)
+        silent = 0
+        for did, _title in fw.UDS_DIDS:
+            req = bytes([0x22, did >> 8, did & 0xFF])
+            try:
+                resp = t.request(tx, rx, req, 0.5)
+            except NoResponse:
+                silent += 1
+                if silent >= 2 and not values:
+                    break
+                continue
+            if parse_response(req, resp).ok and len(resp) > 3:
+                values[did] = resp[3:]
+        made = fw.made_date(values)
+        for did, title in fw.UDS_DIDS:
+            text = fw.show(did, values[did], made) if did in values else ""
+            if text:
+                lines.append(f"  {title} ({did:04X}): {text}")
+        if not values:
+            lines.append("  Версии и отметки прошивки (UDS F180-F199) блок не отдаёт.")
+    # --- вывод
+    verdict: List[str] = []
+    if calids and cvns and vin:
+        before = fw.remember(session.home, make or folder or "?", m.key, "+".join(calids), "+".join(cvns), vin)
+        verdict += fw.verdict(before, "+".join(cvns), vin)
+    elif cvns and not calids and vin:
+        before = fw.remember(session.home, make or folder or "?", m.key, "без CALID", "+".join(cvns), vin)
+        verdict += fw.verdict(before, "+".join(cvns), vin)
+    note = fw.reflash_note(values) or fw.factory_only(values)
+    if note:
+        verdict.append(note)
+    if not verdict:
+        verdict.append("Без контрольной суммы и отметок прошивки заводскую от правленой не отличить: "
+                       "номера и версии при тюнинге обычно не меняют.")
+    lines.append("Вывод: " + " ".join(verdict))
+    if cvns:
+        lines.append("Помни: тюнинг «на столе» (со вскрытием блока) отметок не оставляет, а CVN тюнер может "
+                     "подделать - это довод, не приговор. Точно - сверка CVN с эталоном у дилера.")
     return "\n".join(lines)
 
 
