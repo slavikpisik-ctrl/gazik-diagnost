@@ -3,8 +3,8 @@
 Мост помнит, что уже сделано на этой машине в этой сессии (журнал: разбор diagnose и выводы
 тестов), держит гипотезы с баллами и после каждого теста пересчитывает их: тест подтвердил
 причину - баллы вверх, снял - вниз. Следующим предлагается ОДИН шаг: самый дешёвый тест,
-который лучше всех разделяет главные гипотезы, с фразой для человека. Тестов не осталось -
-ручная проверка из плана самой вероятной причины.
+который лучше всех разделяет главные гипотезы, с фразой для человека. Когда тест смеси указывает
+на подсос как ведущую причину или подходящих тестов не осталось, предлагается ручная проверка.
 """
 from __future__ import annotations
 
@@ -117,12 +117,18 @@ def scores(st: State) -> Dict[str, int]:
 def pick(st: State, can_obd: bool = True) -> Tuple[Optional[str], List[Tuple[str, int]]]:
     sc = scores(st)
     top = [(k, v) for k, v in sorted(sc.items(), key=lambda kv: -kv[1]) if v > 0][:3]
-    done = {t for t, _ in st.done}
+    latest = dict(st.done)
     if not can_obd:
+        return None, top
+    # Когда свежий замер указывает на подсос, место утечки ищут осмотром впуска.
+    # При спорном результате по рядам или равных баллах продолжаем сравнивать версии.
+    mixture_faults = set(latest.get("mixture_test", ())) - {"ok"}
+    if (mixture_faults == {"vacuum_leak"} and top and top[0][0] == "vacuum_leak"
+            and (len(top) == 1 or top[0][1] > top[1][1])):
         return None, top
     best, best_val = None, 0.0
     for test, (cost, _say, covers) in TESTS.items():
-        if test in done or (test in ONLY_DIESEL and not st.diesel) or (test in ONLY_PETROL and st.diesel):
+        if test in latest or (test in ONLY_DIESEL and not st.diesel) or (test in ONLY_PETROL and st.diesel):
             continue
         val = sum(v for k, v in top if k in covers)
         if val <= 0:
@@ -155,8 +161,11 @@ def render(st: State, names: Dict[str, str], plans: Dict[str, List[str]], can_ob
     elif top:
         key = top[0][0]
         steps = plans.get(key, [])
-        lines.append(f"СЛЕДУЮЩИЙ ШАГ: тестов через мост для этого больше нет - проверка руками: "
-                     f"{names.get(key, key)}." + (" План: " + " → ".join(steps[:4]) if steps else ""))
+        if checks:
+            from . import effort
+            steps = [item[1] for item in effort.plan_items(top[:1], checks, home, brand, limit=1)]
+        lines.append(f"СЛЕДУЮЩИЙ ШАГ: проверка руками: {names.get(key, key)}."
+                     + (f" Сначала: {steps[0]}." if steps else ""))
         lines.append("Когда найдёшь - case_note(что нашли и что помогло): мост запомнит на будущее.")
     else:
         lines.append("СЛЕДУЮЩИЙ ШАГ: явных причин нет - уточни жалобу (когда проявляется: холодный/горячий, "
