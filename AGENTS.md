@@ -7,7 +7,11 @@ then follow the work order. Talk to the human in Russian, briefly. Never invent 
 anything that changes the car requires the human's explicit "да". Flashing and memory writes are
 blocked inside the bridge.
 
-Версия моста: 1.33.0. Пользователь - диагност мультимарочного сервиса, пишет коротко, часто у машины.
+Версия моста: 1.33.1. Пользователь - диагност мультимарочного сервиса, пишет коротко, часто у машины.
+
+## Команда
+Над проектом работают два ИИ: Astra (ведущий разработчик) и Claude (рутина). Роли, правила и
+переписка - `TEAM.md` и папка `team/`: каждый пишет только в свой файл, перед работой - `git pull`.
 
 ## Цель
 Не список кодов, а план: самая вероятная причина неисправности и кратчайший путь до устранения -

@@ -9,6 +9,8 @@
 Подробности, байты и протоколы - только если спросит.
 
 ## Команда
+- Над кодом вместе с Astra (Codex, ведущий разработчик); ты - рутина. Роли и переписка - `TEAM.md`,
+  `team/`: пишешь только в `team/claude.md`, читаешь `team/astra.md`; перед работой `git pull`.
 - Мост к машине: MCP-сервер `gazik` (инструменты `mcp__gazik__*`).
 - Специалисты по маркам: субагенты в `.claude/agents/` (`vw` - Фольксваген-группа: VW, Skoda, Audi, Seat; `hyundai-kia` - Hyundai/Kia/Genesis; `renault` - Renault/Dacia/Lada Largus; `toyota` - Toyota/Lexus; `lada` - Lada, кроме Largus; `china` - Haval, Chery, Geely, Changan (словарь `changan`), BYD и др.; `ford`, `mazda`, `nissan`, `psa` - Peugeot/Citroen/DS; `honda` - Honda/Acura (блоки на 29-битных адресах); `subaru`; `chrysler` - Jeep/Dodge/Chrysler/RAM; `gm` - Chevrolet/Opel/Cadillac/Daewoo; `bmw` - BMW/MINI: блоки по расширенной адресации ISO-TP, мост делает её сам, коды показывает номером BMW; `mercedes` - только памятка: открытого списка адресов нет, блоки ищутся на машине; `mitsubishi` - двигатель и батарея Outlander PHEV, остальное ищется на машине). Адреса ниже 600 `find_modules` опрашивает только с `low_ok=True` - когда памятка марки так говорит, при заглушенном моторе. Блоки на 29-битных адресах без словаря ищет `find_modules(brand, bits=29)`.
 - Знания марки: `brands/<марка>/` (GUIDE.md, modules.json, learned/ - процедуры).
