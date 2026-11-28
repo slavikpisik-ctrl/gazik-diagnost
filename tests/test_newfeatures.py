@@ -258,3 +258,40 @@ def test_service_find_similar_only_not_runnable(tmp_path):
         assert "тормоз - только тот же блок" in out
     finally:
         srv.session.detach()
+
+
+def test_service_request_words():
+    from bridge import server as srv
+    assert srv.service_request("замена задних колодок, развести суппорта") == "epb"
+    assert srv.service_request("после замены масла сбросить ТО") == "service_reset"
+    assert srv.service_request("обучить дроссель после чистки") == "throttle"
+    for fault in ("скрип колодок при торможении", "пробуксовка сцепления", "грязный дроссель плавают обороты",
+                  "горит лампа сажевого фильтра", "троит на холодную"):
+        assert srv.service_request(fault) == "", fault
+
+
+def test_next_step_service_complaint_goes_to_service_find(tmp_path):
+    """1.38: жалоба про сервисную функцию - next_step сразу подбирает её по паспорту блока."""
+    import json as _j
+    from bridge import server as srv
+    from bridge.session import Session
+    shutil.copytree(Path(__file__).resolve().parent.parent / "brands", tmp_path / "brands")
+    vw = tmp_path / "brands" / "vw" / "learned"
+    vw.mkdir(parents=True, exist_ok=True)
+    (vw / "epb_service.json").write_text(_j.dumps({
+        "title": "EPB: развести колодки (сервисный режим)", "module": "7A0:7A8", "kind": "epb",
+        "status": "verified",
+        "module_id": {"supplier": "Bosch", "supplier_hw": "0265956123", "name": "EPB"},
+        "steps": [{"send": "31 01 0F 01", "say": "развести"}],
+        "final": {"send": "31 01 0F 02", "say": "свести обратно"}}, ensure_ascii=False), encoding="utf-8")
+    srv.session = Session(tmp_path)
+    try:
+        assert "СЕРВИСНАЯ ФУНКЦИЯ" in srv.next_step("развести колодки")          # без адаптера - подсказка
+        srv.connect("sim", "leak", auto_check="no")
+        srv.obd_scan()
+        out = srv.next_step("меняем задние колодки, развести суппорта")
+        assert out.startswith("СЕРВИСНАЯ ФУНКЦИЯ") and "Bosch" in out and "procedure_run" in out, out
+        plain = srv.next_step("скрип колодок при торможении")
+        assert "СЕРВИСНАЯ ФУНКЦИЯ" not in plain
+    finally:
+        srv.session.detach()

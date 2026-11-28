@@ -3381,6 +3381,15 @@ def next_step(symptoms: str = "") -> str:
         txt = "по коду " + ", ".join(set(codes) & set(n.get("codes", []))) + ": " + experience.note_text(n)
         if txt not in notes:
             notes.insert(0, txt)
+    kind = service_request(symptoms or st.symptoms)
+    if kind:                               # «развести колодки», «сбросить ТО» - это не поломка: подбор функции
+        head = (f"СЕРВИСНАЯ ФУНКЦИЯ, а не неисправность: {procs.KINDS[kind]['title'].lower()} ({kind}). "
+                "Первый шаг - подбор записанной функции по паспорту блока, разбор неисправности не нужен.\n")
+        if t is None:
+            return head + f"Адаптер не подключён: connect(), потом service_find('{kind}')."
+        return (head + service_find(kind) +
+                "\nВыполнять - только procedure_run (подтверждение человека, возврат в исходное). "
+                "Если кроме этого есть неисправность - опиши её: next_step(symptoms='что не так').")
     if t is None:
         return "Адаптер не подключён: connect(), потом full_check(symptoms) или diagnose(symptoms)."
     if not can_obd:
@@ -3393,6 +3402,19 @@ def next_step(symptoms: str = "") -> str:
     if shown:
         session.write_journal({"t": time.time(), "kind": "plan", "steps": shown})
     return _repeat_text(st.symptoms, codes) + out
+
+
+# Слова-действия: «развести», «сбросить», «обучить»... Без них упоминание узла - жалоба на поломку
+# («скрип колодок», «грязный дроссель», «горит лампа сажевого»), а не просьба о сервисной функции.
+SERVICE_INTENT = ("развест", "развод", "свест", "сброс", "обнул", "обуч", "адаптац", "регенерац", "прожиг",
+                  "прописа", "ввести код", "коды форсун", "замен", "сервисн", "калибр", "инициализ", "привяз")
+
+
+def service_request(text: str) -> str:
+    """Жалоба - просьба о сервисной функции? Вернуть её вид (epb, dpf...) или пусто."""
+    low = (text or "").lower()
+    kind = procs.guess_kind(low)
+    return kind if kind and any(w in low for w in SERVICE_INTENT) else ""
 
 
 def _repeat_text(symptoms: str, codes: List[str]) -> str:
