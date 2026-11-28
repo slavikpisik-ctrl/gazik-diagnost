@@ -6,7 +6,7 @@
 
 **ИИ-автодиагност: мост между искусственным интеллектом и автомобилем через диагностический адаптер.**
 
-[Скачать 1.36.0 для Windows](https://github.com/slavikpisik-ctrl/gazik-diagnost/archive/refs/heads/release/1.36.0.zip) · [English](README.md) · [Что нового](CHANGELOG_RU.md) · [Инструкция для ИИ](AGENTS.md) · [План развития](ROADMAP.md)
+[Скачать 1.37.0 для Windows](https://github.com/slavikpisik-ctrl/gazik-diagnost/archive/refs/heads/release/1.37.0.zip) · [English](README.md) · [Что нового](CHANGELOG_RU.md) · [Инструкция для ИИ](AGENTS.md) · [План развития](ROADMAP.md)
 
 Газик Диагност даёт ИИ (Claude, локальной модели в LM Studio или любой другой с поддержкой MCP) «руки и
 глаза» в машине: он сам подключается через адаптер, читает ошибки всех блоков, живые данные,

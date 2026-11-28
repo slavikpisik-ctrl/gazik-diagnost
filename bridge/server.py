@@ -2287,6 +2287,31 @@ def first_contact(brand: str = "") -> str:
     return "\n".join(out)
 
 
+def _snapshot_pids(t: Transport) -> Dict[int, bytes]:
+    """На CAN читаем до шести PID за круг. Недостающие читаем прежним способом."""
+    out: Dict[int, bytes] = {}
+    if t.is_can:
+        for i in range(0, len(DIAG_PIDS), 6):
+            batch = DIAG_PIDS[i:i + 6]
+            try:
+                replies = _obd(t, bytes([1, *batch]), 0.4)
+            except TransportError:
+                break
+            engine = next((p for addr, p in replies if addr == 0x7E8), None)
+            values = obd2.parse_multi_pid(engine, batch)
+            if not values:
+                break
+            out.update(values)
+            if len(values) == 1:
+                break
+    for pid in DIAG_PIDS:
+        if pid not in out:
+            replies = _pid_per_ecu(t, pid)
+            if replies:
+                out[pid] = replies[0][1]
+    return out
+
+
 def _mode06(t: Transport, snap) -> None:
     """Режим 06 целиком: результаты самопроверок ЭБУ (катализатор, лямбды, EGR, EVAP, VVT,
     пропуски по цилиндрам...) с пределами, которые задал сам производитель."""
@@ -2356,11 +2381,7 @@ def diagnose(symptoms: str = "", stage: str = "idle", compare_with: str = "") ->
     for mode, target in ((0x03, snap.stored), (0x07, snap.pending)):
         for _, payload in _obd(t, bytes([mode])):
             target += [c for c in obd2.decode_dtc_payload(payload, t.is_can) if c not in target]
-    for pid in DIAG_PIDS:
-        replies = _pid_per_ecu(t, pid)
-        if not replies:
-            continue
-        data = replies[0][1]
+    for pid, data in _snapshot_pids(t).items():
         if pid == 0x03:
             snap.fuel_status = data[0]
             continue
@@ -2382,12 +2403,13 @@ def diagnose(symptoms: str = "", stage: str = "idle", compare_with: str = "") ->
                     break
     if t.is_can:                                         # режим 06: самопроверки ЭБУ
         _mode06(t, snap)
-    for _ in range(6):                                   # датчик кислорода во времени
+    for index in range(6):                               # датчик кислорода во времени
         replies = _pid_per_ecu(t, 0x14)
         if not replies:
             break
         snap.o2_samples.append(round(replies[0][1][0] / 200, 3))
-        session.keepalive.sleep(0.3)
+        if index < 5:
+            session.keepalive.sleep(0.3)
     folder = session.home / "logs" / "diag"
     other = None
     if compare_with.strip():
@@ -2517,7 +2539,10 @@ def service_find(system: str, module: str = "", brand: str = "") -> str:
                     f"«регенерация сажевого», «обучить дроссель») или выбери: {names}.")
         understood = f"Понял как: {procs.KINDS[kind]['title'].lower()} ({kind}).\n"
     t = session.need()
-    folder = brand.strip().lower() or (obd2.brand_from_vin(session.vin)[1] if session.vin else "")
+    vin = session.vin
+    if not vin and not brand.strip() and not module.strip() and not _tp20(t) and not _kline(t):
+        vin = obd2.decode_vin([p for _, p in _obd(t, bytes([9, 2]), 2.0)], t.is_can)
+    folder = brand.strip().lower() or (obd2.brand_from_vin(vin)[1] if vin else "")
     try:
         table = session.table(folder)
     except BrandError:
@@ -2541,7 +2566,7 @@ def service_find(system: str, module: str = "", brand: str = "") -> str:
         if not (fp.get("supplier_hw") or fp.get("supplier")):
             continue
         seen_fp = seen_fp or fp
-        found = [x for x in sm.match(session.home, fp, kind=kind, exclude_brand=folder)
+        found = [x for x in sm.match(session.home, fp, kind=kind)
                  if x["score"] >= sm.SHOW_MIN]          # совпал только поставщик - не предлагаем
         if found:
             best, seen_fp = found, fp
@@ -2564,6 +2589,16 @@ def service_find(system: str, module: str = "", brand: str = "") -> str:
     runnable = [x for x in best if x["score"] >= sm.RUN_MIN]
     similar = [x for x in best if x["score"] < sm.RUN_MIN]
     dir_ru = {"open": "развести", "close": "свести", "both": "развести и свести", "": "?"}
+    direction = sm.epb_direction(system) if kind == "epb" else ""
+    if direction in ("open", "close"):
+        wanted = [x for x in runnable if sm.epb_direction(x["words"]) == direction and x["kind"] == "epb"]
+        result = [understood + f"Блок {who}. Запрошено «{dir_ru[direction]}»."]
+        if not wanted:
+            return " ".join(result + ["Однозначной записи этого направления для такого же блока нет."])
+        for x in wanted:
+            result.append(f"{x['title']} — procedure_check(brand={x['brand']!r}, name={x['name']!r}).")
+        result.append("Проверь условия процедуры и способ возврата. Для procedure_run нужно отдельное «да» мастера.")
+        return "\n".join(result)
 
     def tag(x: Dict) -> str:
         return f" [{dir_ru[sm.epb_direction(x.get('words', x['title']))]}]" if kind == "epb" else ""
@@ -3417,7 +3452,14 @@ def next_step(symptoms: str = "") -> str:
     from . import brain, experience
     from . import diagnose as dg
     t = session.transport
+    kind = service_request(symptoms)
+    if kind:
+        return _service_next(kind, symptoms)
     st = brain.read_journal(session.journal_path)
+    if not symptoms.strip():
+        kind = service_request(st.symptoms)
+        if kind:
+            return _service_next(kind, st.symptoms)
     if symptoms.strip() and not st.symptoms:
         st.symptoms = symptoms.strip()
     names = {k: v[0] for k, v in dg.CAUSES.items()}
@@ -3447,15 +3489,6 @@ def next_step(symptoms: str = "") -> str:
         txt = "по коду " + ", ".join(set(codes) & set(n.get("codes", []))) + ": " + experience.note_text(n)
         if txt not in notes:
             notes.insert(0, txt)
-    kind = service_request(symptoms or st.symptoms)
-    if kind:                               # «развести колодки», «сбросить ТО» - это не поломка: подбор функции
-        head = (f"СЕРВИСНАЯ ФУНКЦИЯ, а не неисправность: {procs.KINDS[kind]['title'].lower()} ({kind}). "
-                "Первый шаг - подбор записанной функции по паспорту блока, разбор неисправности не нужен.\n")
-        if t is None:
-            return head + f"Адаптер не подключён: connect(), потом service_find('{kind}')."
-        return (head + service_find(kind) +
-                "\nВыполнять - только procedure_run (подтверждение человека, возврат в исходное). "
-                "Если кроме этого есть неисправность - опиши её: next_step(symptoms='что не так').")
     if t is None:
         return "Адаптер не подключён: connect(), потом full_check(symptoms) или diagnose(symptoms)."
     if not can_obd:
@@ -3472,13 +3505,33 @@ def next_step(symptoms: str = "") -> str:
 
 # Слова-действия: «развести», «сбросить», «обучить»... Без них упоминание узла - жалоба на поломку
 # («скрип колодок», «грязный дроссель», «горит лампа сажевого»), а не просьба о сервисной функции.
-SERVICE_INTENT = ("развест", "развод", "свест", "сброс", "обнул", "обуч", "адаптац", "регенерац", "прожиг",
+def _service_next(kind: str, words: str) -> str:
+    from . import service_match
+    head = f"СЕРВИСНАЯ ФУНКЦИЯ — {procs.KINDS[kind]['title']}.\n"
+    if kind == "epb" and not any(
+        (p["kind"] or procs.guess_kind(p["words"])) == kind for p in service_match._procedures(session.home)
+    ):
+        return head + "В базе нет записи EPB. Нужны записи со сканера для входа в сервисный режим и выхода из него."
+    query = kind
+    if kind == "epb":
+        direction = service_match.epb_direction(words)
+        query = {"open": "развести колодки", "close": "свести колодки"}.get(direction, kind)
+        if direction == "both":
+            return head + "Уточни одно движение колодок — развести или свести."
+    if session.transport is None:
+        return head + f"Подключи адаптер через connect(auto_check='no'), затем вызови service_find({query!r})."
+    return head + service_find(query)
+
+
+SERVICE_INTENT = ("развест", "развод", "разведи", "сведи", "свест", "сброс", "обнул", "обуч", "адаптац", "регенерац", "прожиг",
                   "прописа", "ввести код", "коды форсун", "замен", "сервисн", "калибр", "инициализ", "привяз")
 
 
 def service_request(text: str) -> str:
     """Жалоба - просьба о сервисной функции? Вернуть её вид (epb, dpf...) или пусто."""
     low = (text or "").lower()
+    if low.strip(" .!?") in ("разведи", "сведи"):
+        return "epb"
     kind = procs.guess_kind(low)
     return kind if kind and any(w in low for w in SERVICE_INTENT) else ""
 

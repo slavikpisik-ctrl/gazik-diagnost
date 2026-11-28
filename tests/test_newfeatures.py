@@ -232,7 +232,7 @@ def test_service_find_by_complaint(tmp_path):
         srv.connect("sim", "leak")
         out = srv.service_find("надо развести колодки, суппорт не отходит", module="7A0:7A8")
         assert out.startswith("Понял как: стояночный тормоз") and "(epb)" in out
-        assert "procedure_run(brand='vw'" in out
+        assert "procedure_check(brand='vw'" in out
         nope = srv.service_find("поменять свечи", module="7A0:7A8")
         assert nope.startswith("Не понял") and "epb" in nope
     finally:
@@ -300,6 +300,8 @@ def test_service_find_similar_only_not_runnable(tmp_path):
 def test_service_request_words():
     from bridge import server as srv
     assert srv.service_request("замена задних колодок, развести суппорта") == "epb"
+    assert srv.service_request("подключись, разведи колодки") == "epb"
+    assert srv.service_request("сведи") == "epb"
     assert srv.service_request("после замены масла сбросить ТО") == "service_reset"
     assert srv.service_request("обучить дроссель после чистки") == "throttle"
     for fault in ("скрип колодок при торможении", "пробуксовка сцепления", "грязный дроссель плавают обороты",
@@ -325,9 +327,13 @@ def test_next_step_service_complaint_goes_to_service_find(tmp_path):
     try:
         assert "СЕРВИСНАЯ ФУНКЦИЯ" in srv.next_step("развести колодки")          # без адаптера - подсказка
         srv.connect("sim", "leak", auto_check="no")
-        srv.obd_scan()
         out = srv.next_step("меняем задние колодки, развести суппорта")
         assert out.startswith("СЕРВИСНАЯ ФУНКЦИЯ") and "Bosch" in out and "procedure_run" in out, out
+        close = srv.next_step("сведи")
+        assert "Однозначной записи" in close and "epb_service" not in close
+        _epb(vw, "epb_close", "EPB свести колодки", "0265956123")
+        close = srv.next_step("сведи")
+        assert "epb_close" in close and "epb_service" not in close
         plain = srv.next_step("скрип колодок при торможении")
         assert "СЕРВИСНАЯ ФУНКЦИЯ" not in plain
     finally:
