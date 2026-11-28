@@ -70,31 +70,43 @@ function Find-Python([int]$want) {
     return $best
 }
 
+# Драйвер 32 бит на 64-битной Windows: годится и обычный Python 64 бит - 32-битную DLL мост
+# открывает через своего помощника (встраиваемый Python 32 бит в .py32, ставится ниже).
 $python = Find-Python $bits
+$helper = $false
+if (-not $python -and $bits -eq 32 -and $os64) {
+    $python = Find-Python 64
+    if ($python) { $helper = $true }
+}
 if (-not $python) {
     if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
-        Fail "нет Python $bits бит, а поставить его сам не могу (нет winget). Скачай Python 3.12 ($bits-bit) с python.org и запусти SETUP снова."
+        Fail "нет Python 3.10-3.13, а поставить его сам не могу (нет winget). Скачай Python 3.12 с python.org и запусти SETUP снова."
     }
     $arch = 'x64'
-    if ($bits -eq 32) { $arch = 'x86' }
-    Say "Ставлю Python 3.12 ($bits бит), это пара минут..." 'Cyan'
+    if (-not $os64) { $arch = 'x86' }
+    Say "Ставлю Python 3.12 ($arch), это пара минут..." 'Cyan'
     winget install -e --id Python.Python.3.12 --architecture $arch --scope user --silent --accept-source-agreements --accept-package-agreements
     if ($LASTEXITCODE -ne 0) {
         winget install -e --id Python.Python.3.12 --architecture $arch --silent --accept-source-agreements --accept-package-agreements
     }
     $python = Find-Python $bits
+    if (-not $python -and $bits -eq 32 -and $os64) {
+        $python = Find-Python 64
+        if ($python) { $helper = $true }
+    }
     if (-not $python) {
-        Fail "Python $bits бит не нашёлся после установки. Поставь Python 3.12 ($bits-bit) с python.org и запусти SETUP снова."
+        Fail "Python 3.10-3.13 не нашёлся после установки. Поставь Python 3.12 с python.org (галочка «Add to PATH») и запусти SETUP снова."
     }
 }
 Say "Python: $($python.Exe) (3.$($python.Version % 100), $($python.Bits) бит)" 'Green'
+if ($helper) { Say 'Драйвер адаптера 32 бит, Python 64 бит - мост откроет драйвер через 32-битного помощника.' 'Yellow' }
 
 # 3. Своё окружение Python для моста (.venv)
 $venvDir = Join-Path $root '.venv'
 $venvPy = Join-Path $venvDir 'Scripts\python.exe'
 if (Test-Path -LiteralPath $venvPy) {
     $cur = Test-Python $venvPy
-    if (-not $cur -or $cur.Bits -ne $bits) {
+    if (-not $cur -or $cur.Bits -ne $python.Bits) {
         Say 'Пересоздаю окружение под нужную разрядность...' 'Cyan'
         Remove-Item -LiteralPath $venvDir -Recurse -Force
     }
@@ -106,6 +118,11 @@ if (-not (Test-Path -LiteralPath $venvPy)) {
 Say 'Ставлю пакеты, нужен интернет...' 'Cyan'
 & $venvPy -m pip install --disable-pip-version-check -q -r (Join-Path $root 'setup\requirements.txt')
 if ($LASTEXITCODE -ne 0) { Fail 'не скачались пакеты Python. Проверь интернет (прокси, антивирус) и запусти SETUP снова.' }
+if ($helper) {
+    Say 'Ставлю 32-битного помощника для драйвера адаптера (встраиваемый Python, ~8 МБ)...' 'Cyan'
+    & $venvPy -c "import sys; from pathlib import Path; from bridge.extras import install_embedded_python as i; print(i(Path(sys.argv[1])))" $root
+    if ($LASTEXITCODE -ne 0) { Say 'Помощник не поставился сейчас - мост скачает его сам при первом подключении к адаптеру.' 'Yellow' }
+}
 # Bluetooth LE (ELM327 без COM-порта: Rokodil ScanX, Vgate iCar Pro BLE и др.) - не обязательно
 & $venvPy -m pip install --disable-pip-version-check -q "bleak>=0.21"
 if ($LASTEXITCODE -ne 0) { Say 'Bluetooth LE не поставился (пакет bleak): ELM327 по BLE не будет, остальное работает.' 'Yellow' }
