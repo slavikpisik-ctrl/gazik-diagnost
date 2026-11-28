@@ -2324,7 +2324,8 @@ def service_find(system: str, module: str = "", brand: str = "") -> str:
     Continental / Mando, который уже записан на обычной марке. Мост читает паспорт блока (номер
     у поставщика, UDS F192) и ищет процедуру по железу, а не по шильдику марки.
 
-    system: вид функции - epb (стояночный тормоз), dpf, throttle, injector, adapt_reset, service_reset.
+    system: вид функции - epb (стояночный тормоз), dpf, throttle, injector, adapt_reset, service_reset -
+            или жалоба своими словами: «развести колодки», «не идёт регенерация сажевого» - мост поймёт сам.
     module: адрес блока '7A0:7A8' из scan_modules (обязателен, если марки нет в словаре).
     brand:  марка машины; пусто - определю по VIN.
 
@@ -2332,6 +2333,15 @@ def service_find(system: str, module: str = "", brand: str = "") -> str:
     Мост НЕ придумывает команды блоку сам - показывает только реально записанную процедуру.
     """
     from . import service_match as sm
+    kind = system.lower().strip()
+    understood = ""
+    if kind not in procs.KINDS:
+        kind = procs.guess_kind(system)
+        if not kind:
+            names = "; ".join(f"{k} - {v['title'].split(':')[0].lower()}" for k, v in procs.KINDS.items())
+            return (f"Не понял, какая сервисная функция нужна: «{system}». Скажи иначе («развести колодки», "
+                    f"«регенерация сажевого», «обучить дроссель») или выбери: {names}.")
+        understood = f"Понял как: {procs.KINDS[kind]['title'].lower()} ({kind}).\n"
     t = session.need()
     folder = brand.strip().lower() or (obd2.brand_from_vin(session.vin)[1] if session.vin else "")
     try:
@@ -2342,11 +2352,11 @@ def service_find(system: str, module: str = "", brand: str = "") -> str:
     if module.strip():
         targets = [table.find(module)]
     else:
-        syn = _SYSTEM_WORDS.get(system.lower().strip(), [system.lower().strip()])
+        syn = _SYSTEM_WORDS.get(kind, [kind])
         targets = [m for m in table.modules if any(w in (m.key + " " + m.name).lower() for w in syn)]
         if not targets:
-            return (f"Не знаю, какой блок на этой машине отвечает за «{system}». Укажи адрес: "
-                    f"service_find(system='{system}', module='7A0:7A8') - адрес возьми из scan_modules.")
+            return understood + (f"Не знаю, какой блок на этой машине отвечает за «{kind}». Укажи адрес: "
+                                 f"service_find(system='{kind}', module='7A0:7A8') - адрес возьми из scan_modules.")
     best: List[Dict] = []
     seen_fp: Optional[Dict[str, str]] = None
     for m in targets:
@@ -2357,15 +2367,15 @@ def service_find(system: str, module: str = "", brand: str = "") -> str:
         if not (fp.get("supplier_hw") or fp.get("supplier")):
             continue
         seen_fp = seen_fp or fp
-        found = sm.match(session.home, fp, kind=system.lower().strip(), exclude_brand=folder)
+        found = sm.match(session.home, fp, kind=kind, exclude_brand=folder)
         if found:
             best, seen_fp = found, fp
             break
     if seen_fp is None:
-        return ("Блок не отдал паспорт (номер поставщика по UDS F192) - по железу подобрать нельзя. "
+        return understood + ("Блок не отдал паспорт (номер поставщика по UDS F192) - по железу подобрать нельзя. "
                 "Останется записать функцию со сканера, который эту машину умеет: procedure_draft.")
     from . import catalog
-    catalog.record(session.home, seen_fp, folder, "read", kind=system.lower().strip())
+    catalog.record(session.home, seen_fp, folder, "read", kind=kind)
     places = catalog.where(session.home, seen_fp, exclude=folder)
     places_line = ("Такой же блок встречается ещё на: "
                    + ", ".join(f"{b} ({s})" for b, s in places[:6]) + ".") if places else ""
@@ -2373,10 +2383,10 @@ def service_find(system: str, module: str = "", brand: str = "") -> str:
                                 seen_fp.get("supplier_hw") and "№ " + seen_fp["supplier_hw"]) if x)
     if not best:
         tail = (" " + places_line + " Там можно записать функцию - дальше подтянется и сюда.") if places else ""
-        return (f"Блок опознан ({who}), но процедуры «{system}» для такого же блока в базе пока нет. "
+        return understood + (f"Блок опознан ({who}), но процедуры «{kind}» для такого же блока в базе пока нет. "
                 "Запиши её со сканера на любой машине с этим же блоком (procedure_draft) - дальше "
                 "сработает и на этой, даже если её марки нет в словаре." + tail)
-    lines = [f"Блок на машине: {who}. Нашёл записанную функцию для ТАКОГО ЖЕ блока:"]
+    lines = [understood + f"Блок на машине: {who}. Нашёл записанную функцию для ТАКОГО ЖЕ блока:"]
     for f in best:
         lines.append(f"  • {f['title']} (записана на марке {f['brand']}, {f['why']}, {f['status']}) - "
                      f"procedure_run(brand='{f['brand']}', name='{f['name']}', reason='...')")

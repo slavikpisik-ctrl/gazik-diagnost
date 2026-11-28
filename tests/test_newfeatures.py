@@ -167,3 +167,36 @@ def test_service_find_lists_other_makes(tmp_path):
         assert "Bosch" in cat and "sim" in cat     # чтение записалось в каталог
     finally:
         srv.session.detach()
+
+
+def test_guess_kind_from_complaint():
+    from bridge import procedures as p
+    assert p.guess_kind("развести колодки на хонгчи") == "epb"
+    assert p.guess_kind("суппорт не отходит, нужен сервисный режим") == "epb"
+    assert p.guess_kind("не идёт регенерация фап") == "dpf"
+    assert p.guess_kind("обучить дроссельную заслонку") == "throttle"
+    assert p.guess_kind("сбросить межсервисный интервал") == "service_reset"
+    assert p.guess_kind("поменять свечи") == ""
+
+
+def test_service_find_by_complaint(tmp_path):
+    import json as _j
+    from bridge import server as srv
+    from bridge.session import Session
+    shutil.copytree(Path(__file__).resolve().parent.parent / "brands", tmp_path / "brands")
+    vw = tmp_path / "brands" / "vw" / "learned"
+    vw.mkdir(parents=True, exist_ok=True)
+    (vw / "epb_service.json").write_text(_j.dumps({
+        "title": "EPB развести колодки", "module": "7A0:7A8", "kind": "epb", "status": "verified",
+        "module_id": {"supplier": "Bosch", "supplier_hw": "0265956123", "name": "EPB"},
+        "steps": [{"send": "31 01 0F 01", "say": "развести"}]}, ensure_ascii=False), encoding="utf-8")
+    srv.session = Session(tmp_path)
+    try:
+        srv.connect("sim", "leak")
+        out = srv.service_find("надо развести колодки, суппорт не отходит", module="7A0:7A8")
+        assert out.startswith("Понял как: стояночный тормоз") and "(epb)" in out
+        assert "procedure_run(brand='vw'" in out
+        nope = srv.service_find("поменять свечи", module="7A0:7A8")
+        assert nope.startswith("Не понял") and "epb" in nope
+    finally:
+        srv.session.detach()
