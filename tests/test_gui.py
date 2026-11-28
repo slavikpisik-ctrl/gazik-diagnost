@@ -88,3 +88,30 @@ def test_foreign_pages_are_refused(base):
     assert e.value.code == 403
     with pytest.raises(urllib.error.HTTPError):
         get(base + "/api/state", {"Host": "evil.example"})
+
+
+def test_monitor_observes_separate_bridge(base):
+    import os
+    import subprocess
+    import sys
+
+    assert "/logo.svg" in get(base + "/monitor")
+    assert "<svg" in get(base + "/logo.svg")
+    assert json.loads(get(base + "/api/activity"))["events"] == []
+    env = dict(os.environ, GAZIK_HOME=str(srv.session.home))
+    subprocess.run([sys.executable, "-c",
+                    "from bridge import server as s; s.connect('sim', 'leak'); "
+                    "s.obd_scan(); s.disconnect()"], env=env, check=True, timeout=30)
+    data = json.loads(get(base + "/api/activity"))
+    assert data["state"]["source"] == "MCP" and not data["state"]["attached"]
+    assert data["current"] is None
+    assert any(e.get("category") == "bus" and e.get("tx") for e in data["events"])
+    assert any(e.get("detail") == "obd_scan" for e in data["events"])
+    assert json.loads(get(base + "/api/state"))["connected"] is False
+
+
+def test_monitor_shows_value_for_each_reply():
+    from bridge.monitor import exchange
+    row = exchange({"t": 4, "kind": "functional", "tx": "7DF", "req": "010C",
+                    "resp": ["7E8:410C0FA0", "7E9:7F0111"]})
+    assert "1000" in row["detail"] and "7E9 · отказ 11" in row["detail"] and row["error"]

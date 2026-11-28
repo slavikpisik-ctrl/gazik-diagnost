@@ -7,10 +7,12 @@ import threading
 import time
 from pathlib import Path
 from typing import Dict, Optional
+from uuid import uuid4
 
 from .brands import BrandTable, home_dir, load_brand
 from .capture import CaptureWriter
 from .keepalive import Keepalive
+from .monitor import Activity
 from .transports.base import Transport
 
 
@@ -59,6 +61,7 @@ class CaptureJob:
 class Session:
     def __init__(self, home: Optional[Path] = None) -> None:
         self.home = home or home_dir()
+        self.activity = Activity(self.home)
         self.transport: Optional[Transport] = None
         self.capture: Optional[CaptureJob] = None
         self.job = None                           # фоновый замер (jobs.Job): прогрев, долгая запись
@@ -95,6 +98,7 @@ class Session:
 
     def publish_state(self) -> None:
         """Пускач читает этот файл: пока адаптер подключён или идёт фоновый замер - не перезапускать."""
+        self.activity.background(self.job)
         path = self.state_path()
         if path is None:
             return
@@ -114,14 +118,18 @@ class Session:
         self.detach()
         folder = self.home / "logs" / "sessions"
         folder.mkdir(parents=True, exist_ok=True)
-        self.journal_path = folder / time.strftime("%Y-%m-%d_%H%M%S.jsonl")
+        self.journal_path = folder / (time.strftime("%Y-%m-%d_%H%M%S_") + uuid4().hex[:12] + ".jsonl")
         transport.journal = self.write_journal
         if not already_open:
             transport.open()
         self.transport = transport
+        self.activity.journal = self.journal_path.name
+        self.activity.adapter = transport.describe()
+        self.activity.attached = True
+        self.activity.write("link", "Адаптер подключён", self.activity.adapter)
         self.publish_state()
         self.keepalive.attach(transport)
-        self.write_journal({"t": time.time(), "kind": "connect", "adapter": transport.describe()})
+        self.write_journal({"t": time.time(), "kind": "connect", "adapter": self.activity.adapter})
 
     def detach(self) -> None:
         self.kwp_seen = set()
@@ -137,6 +145,8 @@ class Session:
                 self.transport.close()
             finally:
                 self.transport = None
+                self.activity.attached = False
+                self.activity.write("link", "Адаптер отключён", self.activity.adapter)
                 self.publish_state()
 
     def need(self) -> Transport:

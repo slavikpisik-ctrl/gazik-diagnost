@@ -95,7 +95,18 @@ def _safe(fn=None, *, lock: bool = True):
             finally:
                 if got:
                     session.io.release()
-        return wrapper
+        @functools.wraps(fn)
+        def observed(*args, **kwargs):
+            activity = session.activity
+            call = activity.start(fn.__name__)
+            try:
+                result = wrapper(*args, **kwargs)
+            except Exception:
+                activity.end(fn.__name__, call, "ОШИБКА: вызов прерван")
+                raise
+            activity.end(fn.__name__, call, result)
+            return result
+        return observed
     return deco(fn) if fn is not None else deco
 
 
@@ -4231,9 +4242,9 @@ def main(argv: Optional[List[str]] = None) -> None:
     profiles.apply(server, PROFILE)
     if PROFILE == "full" and not args.http:          # мост Claude: отметки для пускача и status
         _mark_started()
-        from . import jobs as _jobs
-        _jobs.ON_STATE.append(session.publish_state)
         session.publish_state()
+    from . import jobs as _jobs
+    _jobs.ON_STATE.append(session.publish_state)
     if sys.platform == "win32" and os.environ.get("GAZIK_NO_EXTRAS") != "1":
         from . import extras
         extras.ensure_background(session.home)   # Bluetooth LE и т.п.: доставить себе фоном

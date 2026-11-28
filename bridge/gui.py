@@ -17,6 +17,9 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Callable, Dict, List, Optional
+from urllib.parse import parse_qs, urlsplit
+
+from .monitor import snapshot
 
 HOME = Path(__file__).resolve().parent.parent
 os.environ.setdefault("GAZIK_HOME", str(HOME))
@@ -206,6 +209,14 @@ class Handler(BaseHTTPRequestHandler):
         path = self.path.split("?")[0]
         if path == "/":
             return self._send(200, PAGE.encode("utf-8"), "text/html; charset=utf-8")
+        if path == "/monitor":
+            return self._send(200, (HOME / "bridge" / "monitor.html").read_bytes(), "text/html; charset=utf-8")
+        if path == "/logo.svg":
+            return self._send(200, (HOME / "docs" / "logo.svg").read_bytes(), "image/svg+xml")
+        if path == "/api/activity":
+            APP.last_seen = time.monotonic()
+            selected = parse_qs(urlsplit(self.path).query).get("stream", [""])[0]
+            return self._json(snapshot(srv.session.home, selected))
         if path == "/icon.ico":
             icon = HOME / "setup" / "gazik.ico"
             if icon.is_file():
@@ -282,7 +293,10 @@ def main() -> None:
 
 
 def _main() -> None:
-    url = f"http://{HOST}:{PORT}/"
+    srv.session.activity.source = "Ручное окно"
+    from .jobs import ON_STATE
+    ON_STATE.append(srv.session.publish_state)
+    url = f"http://{HOST}:{PORT}/monitor"
     try:
         httpd = make_server()
     except OSError:
@@ -315,9 +329,6 @@ PAGE = r"""<!DOCTYPE html>
          font: 16px/1.45 "Segoe UI", system-ui, -apple-system, sans-serif; }
   .wrap { max-width: 1040px; margin: 0 auto; padding: 18px 22px 40px; }
   header { display: flex; align-items: center; gap: 14px; margin-bottom: 18px; }
-  .logo { width: 44px; height: 44px; border-radius: 12px; background: var(--accent);
-          display: grid; place-items: center; }
-  .logo svg { width: 30px; height: 30px; }
   h1 { font-size: 24px; margin: 0; letter-spacing: .3px; }
   .ver { color: var(--muted); font-size: 13px; }
   .grow { flex: 1; }
@@ -375,12 +386,11 @@ PAGE = r"""<!DOCTYPE html>
 <body>
 <div class="wrap">
   <header>
-    <div class="logo"><svg viewBox="0 0 24 24" fill="none" stroke="#1a1205" stroke-width="2.2"
-      stroke-linecap="round"><path d="M4 16a8 8 0 1 1 16 0"/><path d="M12 16l4-5"/>
-      <circle cx="12" cy="16" r="1.4" fill="#1a1205"/></svg></div>
+    <a href="/monitor" title="Монитор ИИ"><img src="/logo.svg" alt="Монитор ИИ" width="115"></a>
     <div><h1>Газик Диагност</h1><div class="ver" id="ver"></div></div>
     <div class="grow"></div>
     <div class="pill"><div class="dot" id="dot"></div><span id="conn">Не подключено</span></div>
+    <a href="/monitor" style="color:var(--accent2)">Монитор ИИ</a>
     <button class="link" id="quit" title="Закрыть программу и отпустить адаптер">Выход</button>
   </header>
 
