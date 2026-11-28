@@ -6,7 +6,7 @@
 
 **An AI car diagnostician: a bridge between an AI model and a real car through an OBD diagnostic adapter.**
 
-[Download 1.36.0 for Windows](https://github.com/slavikpisik-ctrl/gazik-diagnost/archive/refs/heads/release/1.36.0.zip) · [Русский](README_RU.md) · [Changelog (RU)](CHANGELOG_RU.md) · [Guide for AI models](AGENTS.md) · [Roadmap (RU)](ROADMAP.md)
+[Download 1.37.0 for Windows](https://github.com/slavikpisik-ctrl/gazik-diagnost/archive/refs/heads/release/1.37.0.zip) · [Русский](README_RU.md) · [Changelog (RU)](CHANGELOG_RU.md) · [Guide for AI models](AGENTS.md) · [Roadmap (RU)](ROADMAP.md)
 
 Gazik Diagnost gives an AI (Claude, a local model in LM Studio, or any other MCP-capable model) hands and
 eyes inside the car. It connects through the adapter, reads fault codes from every module and live data,

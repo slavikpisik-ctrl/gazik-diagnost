@@ -74,6 +74,8 @@ def test_diagnose_archives_engine_when_gearbox_replies_first(home, monkeypatch):
     obd = srv._obd
     def gearbox_first(t, req, *args):
         replies = obd(t, req, *args)
+        if req[0] == 1 and len(req) > 2:
+            return [(0x7E9, bytes([0x41, 5, 45]))]
         if req == bytes([1, 5]):
             return [(0x7E9, bytes([0x41, 5, 45])), (0x7E8, bytes([0x41, 5, 129]))]
         return replies

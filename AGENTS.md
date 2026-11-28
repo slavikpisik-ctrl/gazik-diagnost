@@ -7,7 +7,7 @@ then follow the work order. Talk to the human in Russian, briefly. Never invent 
 anything that changes the car requires the human's explicit "да". Flashing and memory writes are
 blocked inside the bridge.
 
-Версия моста: 1.36.0. Пользователь - диагност мультимарочного сервиса, пишет коротко, часто у машины.
+Версия моста: 1.37.0. Пользователь - диагност мультимарочного сервиса, пишет коротко, часто у машины.
 
 ## Команда
 Над проектом работают два ИИ: Astra (ведущий разработчик) и Claude (рутина). Роли, правила и
@@ -52,6 +52,9 @@ blocked inside the bridge.
 
 ## Порядок работы
 1. `guide` - эта инструкция. `status` - что подключено.
+   Если мастер просит «разведи колодки» или «сведи», сразу вызови `next_step(symptoms='слова мастера')`.
+   Для подбора записи подключайся через `connect(auto_check='no')`. Сверь направление и паспорт блока
+   через `procedure_check`. На каждое движение получи отдельное «да», когда мастер убрал руки от механизма.
 2. `adapters` - что есть на компьютере; `connect()` - мост сам выберет адаптер (J2534, потом ELM327).
    Старые машины: K-line - `connect(protocol='kline')`; VW/Skoda/Audi ~2004-2012 - `protocol='tp20'`.
    Без машины: `connect(adapter='sim', port='misfire')` - эмулятор с неисправностью.
