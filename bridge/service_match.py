@@ -94,6 +94,29 @@ def score(target: Dict[str, str], cand: Dict[str, str]) -> int:
     return s
 
 
+RUN_MIN = 100     # запускать можно только на «том же блоке» (тот же номер железа у поставщика)
+SHOW_MIN = 60     # «то же семейство» - показать для сведения, без запуска; ниже - не показывать
+
+# стояночный тормоз: что делает запись - разводит (сервисный режим) или сводит (рабочий режим)
+OPEN_WORDS = ("развест", "развод", "разжат", "отвест", "сервисн", "замен колод", "open", "release",
+              "service mode", "service position", "maintenance")
+CLOSE_WORDS = ("свест", "свод", "рабоч", "закрыт", "close", "apply", "normal mode", "exit service",
+               "калибров", "возврат порш", "вернуть порш")
+
+
+def epb_direction(text: str) -> str:
+    """По названию и словам шагов записи: open (развести), close (свести), both, или '' - не понять.
+    Завершающие шаги («вернуть блок в обычную сессию») сюда не передавать."""
+    low = (text or "").lower()
+    leaving = "из сервис" in low or "exit service" in low
+    opn = any(w in low for w in OPEN_WORDS
+              if not (leaving and w in ("сервисн", "service mode", "service position")))
+    cls = leaving or any(w in low for w in CLOSE_WORDS)
+    if opn and cls:
+        return "both"
+    return "open" if opn else "close" if cls else ""
+
+
 def confidence(s: int) -> str:
     if s >= 100:
         return "тот же блок"
@@ -117,9 +140,11 @@ def _procedures(home: Path) -> List[Dict]:
                 continue
             if not isinstance(raw, dict) or not raw.get("steps"):
                 continue
+            says = [str(st.get("say", "")) for st in raw.get("steps", []) if isinstance(st, dict)]
             out.append({"brand": brand, "name": p.stem, "title": raw.get("title", p.stem),
                         "kind": raw.get("kind", ""), "status": raw.get("status", "learned"),
-                        "module": raw.get("module", ""), "module_id": raw.get("module_id") or {}})
+                        "module": raw.get("module", ""), "module_id": raw.get("module_id") or {},
+                        "words": " ".join([str(raw.get("title", "")), p.stem.replace("_", " ")] + says)})
     return out
 
 

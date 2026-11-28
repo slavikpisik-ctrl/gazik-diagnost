@@ -200,3 +200,61 @@ def test_service_find_by_complaint(tmp_path):
         assert nope.startswith("Не понял") and "epb" in nope
     finally:
         srv.session.detach()
+
+
+def test_epb_direction_words():
+    from bridge import service_match as sm
+    assert sm.epb_direction("EPB развести колодки") == "open"
+    assert sm.epb_direction("свести обратно, рабочий режим") == "close"
+    assert sm.epb_direction("выйти из сервисного режима") == "close"
+    assert sm.epb_direction("epb close") == "close"
+    assert sm.epb_direction("развести и потом свести") == "both"
+    assert sm.epb_direction("чтение ошибок") == ""
+
+
+def _epb(path, name, title, hw, supplier="Bosch"):
+    import json as _j
+    path.mkdir(parents=True, exist_ok=True)
+    (path / f"{name}.json").write_text(_j.dumps({
+        "title": title, "module": "7A0:7A8", "kind": "epb", "status": "verified",
+        "module_id": {"supplier": supplier, "supplier_hw": hw, "name": "EPB"},
+        "steps": [{"send": "31 01 0F 01", "say": title}]}, ensure_ascii=False), encoding="utf-8")
+
+
+def test_service_find_epb_pair_and_safety(tmp_path):
+    from bridge import server as srv
+    from bridge.session import Session
+    shutil.copytree(Path(__file__).resolve().parent.parent / "brands", tmp_path / "brands")
+    b = tmp_path / "brands"
+    _epb(b / "vw" / "learned", "epb_open", "EPB развести колодки", "0265956123")        # тот же блок
+    _epb(b / "ford" / "learned", "epb_open", "EPB развести колодки", "0265956999")      # то же семейство
+    _epb(b / "bmw" / "learned", "epb_open", "EPB развести колодки", "0204000111")       # только поставщик
+    srv.session = Session(tmp_path)
+    try:
+        srv.connect("sim", "leak")
+        srv.obd_scan()
+        out = srv.service_find("epb", module="7A0:7A8")
+        assert "ВНИМАНИЕ: для этого блока записано только «развести»" in out
+        assert "procedure_run(brand='vw'" in out and "[развести]" in out
+        assert "procedure_run(brand='ford'" not in out and "СПРАВОЧНО" in out
+        assert "bmw" not in out                                  # совпал только поставщик - не показываем
+        _epb(b / "hyundai-kia" / "learned", "epb_close", "EPB свести (рабочий режим)", "0265956123")
+        out2 = srv.service_find("epb", module="7A0:7A8")
+        assert "Пара есть" in out2 and "ВНИМАНИЕ" not in out2 and "[свести]" in out2
+    finally:
+        srv.session.detach()
+
+
+def test_service_find_similar_only_not_runnable(tmp_path):
+    from bridge import server as srv
+    from bridge.session import Session
+    shutil.copytree(Path(__file__).resolve().parent.parent / "brands", tmp_path / "brands")
+    _epb(tmp_path / "brands" / "ford" / "learned", "epb_open", "EPB развести колодки", "0265956999")
+    srv.session = Session(tmp_path)
+    try:
+        srv.connect("sim", "leak")
+        out = srv.service_find("epb", module="7A0:7A8")
+        assert "только для похожего" in out and "procedure_run(" not in out
+        assert "тормоз - только тот же блок" in out
+    finally:
+        srv.session.detach()

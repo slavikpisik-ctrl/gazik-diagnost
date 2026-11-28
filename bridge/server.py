@@ -2367,7 +2367,8 @@ def service_find(system: str, module: str = "", brand: str = "") -> str:
         if not (fp.get("supplier_hw") or fp.get("supplier")):
             continue
         seen_fp = seen_fp or fp
-        found = sm.match(session.home, fp, kind=kind, exclude_brand=folder)
+        found = [x for x in sm.match(session.home, fp, kind=kind, exclude_brand=folder)
+                 if x["score"] >= sm.SHOW_MIN]          # совпал только поставщик - не предлагаем
         if found:
             best, seen_fp = found, fp
             break
@@ -2386,16 +2387,48 @@ def service_find(system: str, module: str = "", brand: str = "") -> str:
         return understood + (f"Блок опознан ({who}), но процедуры «{kind}» для такого же блока в базе пока нет. "
                 "Запиши её со сканера на любой машине с этим же блоком (procedure_draft) - дальше "
                 "сработает и на этой, даже если её марки нет в словаре." + tail)
-    lines = [understood + f"Блок на машине: {who}. Нашёл записанную функцию для ТАКОГО ЖЕ блока:"]
-    for f in best:
-        lines.append(f"  • {f['title']} (записана на марке {f['brand']}, {f['why']}, {f['status']}) - "
-                     f"procedure_run(brand='{f['brand']}', name='{f['name']}', reason='...')")
+    runnable = [x for x in best if x["score"] >= sm.RUN_MIN]
+    similar = [x for x in best if x["score"] < sm.RUN_MIN]
+    dir_ru = {"open": "развести", "close": "свести", "both": "развести и свести", "": "?"}
+
+    def tag(x: Dict) -> str:
+        return f" [{dir_ru[sm.epb_direction(x.get('words', x['title']))]}]" if kind == "epb" else ""
+
+    if runnable:
+        lines = [understood + f"Блок на машине: {who}. Нашёл записанную функцию для ТАКОГО ЖЕ блока:"]
+        for x in runnable:
+            lines.append(f"  • {x['title']}{tag(x)} (записана на марке {x['brand']}, {x['why']}, {x['status']}) - "
+                         f"procedure_run(brand='{x['brand']}', name='{x['name']}', reason='...')")
+    else:
+        lines = [understood + f"Блок на машине: {who}. Записи для ТАКОГО ЖЕ блока нет - только для похожего:"]
+    for x in similar:
+        lines.append(f"  • {x['title']}{tag(x)} (марка {x['brand']}, {x['why']}) - СПРАВОЧНО, не запускать: "
+                     "другой номер блока" + (" (тормоз - только тот же блок)" if kind == "epb" else ""))
+    if kind == "epb" and runnable:
+        dirs = {sm.epb_direction(x.get("words", x["title"])) for x in runnable}
+        has_open, has_close = bool(dirs & {"open", "both"}), bool(dirs & {"close", "both"})
+        if has_open and not has_close:
+            lines.insert(1, "ВНИМАНИЕ: для этого блока записано только «развести» - возврата (свести, рабочий "
+                            "режим) нет. Не разводи, пока не будет чем вернуть: запиши «свести» со сканера на любой "
+                            "машине с этим блоком (capture_start -> procedure_draft, вид epb) или верни своим "
+                            "сканером. Иначе тормоз останется в сервисном режиме.")
+        elif has_close and not has_open:
+            lines.append("Есть только «свести» (возврат) - развести нечем: запиши «развести» со сканера.")
+        elif has_open and has_close:
+            lines.append("Пара есть: сначала «развести», после замены колодок - «свести» (рабочий режим).")
+        else:
+            lines.append("По записям не понял, где «развести», а где «свести» - назови процедуры понятно "
+                         "(«развести» / «свести») и проверь по procedure_check.")
     if places_line:
         lines.append(places_line)
-    lines.append("СНАЧАЛА procedure_check. Тормоз - машина на подъёмнике, колёса сняты. После замены "
-                 "колодок верни блок в рабочий режим (возврат есть в самой процедуре).")
-    lines.append("Это запись с реального сканера на таком же блоке, а не выдуманная команда - но блок "
-                 "подтверди сам: ответственность на тебе.")
+    if runnable:
+        lines.append("СНАЧАЛА procedure_check. " + ("Тормоз - машина на подъёмнике, колёса сняты."
+                                                   if kind == "epb" else "Условия - из процедуры."))
+        lines.append("Это запись с реального сканера на таком же блоке, а не выдуманная команда - но блок "
+                     "подтверди сам: ответственность на тебе.")
+    else:
+        lines.append("Чтобы запускать здесь - запиши функцию со сканера на машине с ТАКИМ ЖЕ блоком (или на этой): "
+                     "procedure_draft.")
     return "\n".join(lines)
 
 
