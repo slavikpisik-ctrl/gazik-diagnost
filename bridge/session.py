@@ -68,6 +68,7 @@ class Session:
         self.kwp_seen: set = set()                # (tx, rx) блоков, ответивших по KWP2000 (BMW E-серия)
         self.vin: Optional[str] = None            # VIN машины на связи (для опыта машин)
         self.journal_path: Optional[Path] = None
+        self.last_snapshot = ""
         self._lock = threading.Lock()
         # Один разговор с адаптером за раз: инструменты Claude вызываются в разных
         # потоках, а напоминания блокам идут из своего потока.
@@ -116,6 +117,7 @@ class Session:
     # -- адаптер -------------------------------------------------------------------
     def attach(self, transport: Transport, already_open: bool = False) -> None:
         self.detach()
+        self.last_snapshot = ""
         folder = self.home / "logs" / "sessions"
         folder.mkdir(parents=True, exist_ok=True)
         self.journal_path = folder / (time.strftime("%Y-%m-%d_%H%M%S_") + uuid4().hex[:12] + ".jsonl")

@@ -211,6 +211,19 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, PAGE.encode("utf-8"), "text/html; charset=utf-8")
         if path == "/monitor":
             return self._send(200, (HOME / "bridge" / "monitor.html").read_bytes(), "text/html; charset=utf-8")
+        if path == "/history":
+            return self._send(200, (HOME / "bridge" / "history.html").read_bytes(), "text/html; charset=utf-8")
+        if path == "/api/history":
+            APP.last_seen = time.monotonic()
+            query = parse_qs(urlsplit(self.path).query).get("q", [""])[0]
+            rows, skipped = srv.history.listing(srv.session.home / "logs" / "diag", query, 100)
+            return self._json({"rows": rows, "skipped": skipped})
+        if re.fullmatch(r"/reports/\d{8}_\d{6}_[0-9a-f]{12}\.html", path):
+            report = srv.session.home / "logs" / "reports" / path.rsplit("/", 1)[1]
+            if report.is_file() and not report.is_symlink():
+                return self._send(200, report.read_bytes(), "text/html; charset=utf-8")
+        if path == "/icon.svg":
+            return self._send(200, srv._MARK, "image/svg+xml")
         if path == "/logo.svg":
             return self._send(200, (HOME / "docs" / "logo.svg").read_bytes(), "image/svg+xml")
         if path == "/api/activity":
@@ -240,6 +253,17 @@ class Handler(BaseHTTPRequestHandler):
             data = json.loads(self.rfile.read(length) or b"{}")
         except ValueError:
             return self._json({"text": "плохой запрос"}, 400)
+        if self.path in ("/api/history/review", "/api/history/report"):
+            APP.last_seen = time.monotonic()
+            if not isinstance(data, dict) or not isinstance(data.get("name"), str) or not data["name"].strip():
+                return self._json({"text": "Выбери снимок."}, 400)
+            if self.path.endswith("/review"):
+                return self._json({"text": srv.snapshot_review(data["name"], str(data.get("before", "")))})
+            try:
+                path = srv._report_file(str(data.get("findings", "")), "Лист диагностики", "", "", data["name"])
+            except (ValueError, OSError) as exc:
+                return self._json({"text": str(exc)}, 400)
+            return self._json({"url": "/reports/" + path.name})
         if self.path == "/api/quit":
             self._json({"text": "Газик Диагност закрыт. Адаптер отпущен."})
             if APP.stop is not None:
@@ -386,11 +410,12 @@ PAGE = r"""<!DOCTYPE html>
 <body>
 <div class="wrap">
   <header>
-    <a href="/monitor" title="Монитор ИИ"><img src="/logo.svg" alt="Монитор ИИ" width="115"></a>
+    <a href="/monitor" title="Монитор ИИ"><img src="/icon.svg" alt="Монитор ИИ" width="48" height="48"></a>
     <div><h1>Газик Диагност</h1><div class="ver" id="ver"></div></div>
     <div class="grow"></div>
     <div class="pill"><div class="dot" id="dot"></div><span id="conn">Не подключено</span></div>
     <a href="/monitor" style="color:var(--accent2)">Монитор ИИ</a>
+    <a href="/history" style="color:var(--accent2)">Архив</a>
     <button class="link" id="quit" title="Закрыть программу и отпустить адаптер">Выход</button>
   </header>
 

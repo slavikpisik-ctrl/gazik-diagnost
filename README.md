@@ -1,12 +1,12 @@
 <p align="center">
-  <img src="docs/logo.svg" alt="Gazik Diagnost: a snake-shaped cable connects a car and a laptop" width="720">
+  <img src="docs/logo.svg" alt="Gazik Diagnost: the KKL cable snake connects head-first to the car, USB tail to the laptop" width="690">
 </p>
 
 # Gazik Diagnost (Газик Диагност)
 
 **An AI car diagnostician: a bridge between an AI model and a real car through an OBD diagnostic adapter.**
 
-[Русский](README_RU.md) · [Changelog (RU)](CHANGELOG_RU.md) · [Guide for AI models](AGENTS.md) · [Roadmap (RU)](ROADMAP.md)
+[Download 1.36.0 for Windows](https://github.com/slavikpisik-ctrl/gazik-diagnost/archive/refs/heads/release/1.36.0.zip) · [Русский](README_RU.md) · [Changelog (RU)](CHANGELOG_RU.md) · [Guide for AI models](AGENTS.md) · [Roadmap (RU)](ROADMAP.md)
 
 Gazik Diagnost gives an AI (Claude, a local model in LM Studio, or any other MCP-capable model) hands and
 eyes inside the car. It connects through the adapter, reads fault codes from every module and live data,
@@ -19,6 +19,9 @@ complaint ("misfires when cold", "no power"). The AI queries the car and answers
 The user interface and the AI's answers are in Russian.
 
 ## Features
+
+**Diagnostic archive.** From the monitor, open Archive to find a visit by VIN, trouble code, or complaint. Read the saved measurements, compare two snapshots of the same vehicle, and print a client report. The same workflow is available to AI clients through `snapshot_list`, `snapshot_review`, and `report(snapshot=...)`, including when disconnected.
+
 - **Any make, OBD-II:** VIN, fault codes, freeze frame, live data, monitor readiness, on-board test
   results (mode 06), calibration IDs (CALID/CVN).
 - **Make-specific modules:** module dictionaries and per-make agents for:
@@ -106,7 +109,7 @@ The bridge is a standard MCP server and works with any MCP-capable client:
 
 The model reads [AGENTS.md](AGENTS.md), or calls the `guide` tool, and knows what to do next.
 The human picks the profile:
-- `lite`: for local models; 20 core tools, read-only, short descriptions;
+- `lite`: for local models; 22 core tools, read-only, short descriptions;
 - `read`: all read-only tools;
 - `full`: everything; changes only after the human says yes.
 

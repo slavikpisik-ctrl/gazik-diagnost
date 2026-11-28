@@ -83,6 +83,43 @@ def test_service_match_fingerprint_and_score():
     assert sm.score(a, c) == 0
 
 
+def test_service_match_similar_hardware_is_never_runnable():
+    from bridge import service_match as sm
+    target = {"supplier": "Bosch", "supplier_hw": "0265956123", "supplier_sw": "SW123"}
+    similar = {"supplier": "Bosch", "supplier_hw": "0265956999", "supplier_sw": "SW123"}
+    score = sm.score(target, similar)
+    assert sm.SHOW_MIN <= score < sm.RUN_MIN
+    assert sm.confidence(score) == "то же семейство блоков"
+
+    identical = {**target}
+    assert sm.score(target, identical) >= sm.RUN_MIN
+
+
+def test_service_find_similar_hardware_does_not_offer_run(tmp_path, monkeypatch):
+    import json
+    from bridge import server as srv
+    from bridge.session import Session
+
+    shutil.copytree(Path(__file__).resolve().parent.parent / "brands", tmp_path / "brands")
+    learned = tmp_path / "brands" / "vw" / "learned"
+    learned.mkdir(parents=True, exist_ok=True)
+    (learned / "epb_similar.json").write_text(json.dumps({
+        "title": "Развести колодки", "module": "7A0:7A8", "kind": "epb", "status": "verified",
+        "module_id": {"supplier": "Bosch", "supplier_hw": "0265956999", "supplier_sw": "SW123"},
+        "steps": [{"send": "31 01 0F 01", "say": "развести"}]
+    }, ensure_ascii=False), encoding="utf-8")
+    monkeypatch.setattr(srv, "session", Session(tmp_path))
+    monkeypatch.setattr(srv, "_read_identity", lambda *_: {
+        "supplier_id": "Bosch", "supplier_hw": "0265956123", "supplier_sw": "SW123"})
+    try:
+        srv.connect("sim", "leak")
+        result = srv.service_find("epb", module="7A0:7A8", brand="sim")
+        assert "СПРАВОЧНО, не запускать" in result
+        assert "procedure_run(" not in result
+    finally:
+        srv.session.detach()
+
+
 def test_service_find_cross_brand(tmp_path):
     import json as _j
     from bridge import server as srv

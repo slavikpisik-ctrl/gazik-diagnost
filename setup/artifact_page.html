@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Газик Диагност</title>
+<link rel="icon" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI5NiIgaGVpZ2h0PSI5NiIgdmlld0JveD0iMCAwIDk2IDk2IiByb2xlPSJpbWciIGFyaWEtbGFiZWw9ItCX0LzQtdGPINCyINGE0L7RgNC80LUg0LTQuNCw0LPQvdC+0YHRgtC40YfQtdGB0LrQvtCz0L4g0LrQsNCx0LXQu9GPIEtLTCwg0LPQvtC70L7QstCwINGB0LvQtdCy0LAiPgogIDx0aXRsZT7Qk9Cw0LfQuNC6INCU0LjQsNCz0L3QvtGB0YIg4oCUINC60LDQsdC10LvRjC3Qt9C80LXRjzwvdGl0bGU+CiAgPHJlY3Qgd2lkdGg9Ijk2IiBoZWlnaHQ9Ijk2IiByeD0iMjIiIGZpbGw9IiMxMDJlMzAiLz4KICA8ZyB0cmFuc2Zvcm09InRyYW5zbGF0ZSg5IDEpIj4KICAgIDxwYXRoIGQ9Ik0zOCAzMyBDNTggMTYgNzUgMjYgNzQgNDAgQzczIDU1IDQ4IDUwIDQ0IDYyIEM0MSA3NCA1NCA3OCA2NCA3MSBMNzEgNjUiIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzgzZWZiNyIgc3Ryb2tlLXdpZHRoPSIxMiIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIi8+CiAgICA8cGF0aCBkPSJNNzAgNjVsNi02IiBzdHJva2U9IiNmMWNjODgiIHN0cm9rZS13aWR0aD0iOCIgc3Ryb2tlLWxpbmVjYXA9InNxdWFyZSIvPgogICAgPHBhdGggZD0iTTQ1IDI3IEMzOSAxOCAyOCAxNyAyMCAyMiBMMTEgMjggUTcgMzAgNyAzNSBMNyA0MiBROCA0NiAxNCA0NiBMMzEgNDYgUTM4IDQ2IDQ0IDQwIEw1MSAzNFoiIGZpbGw9IiM4M2VmYjciLz4KICAgIDxwYXRoIGQ9Ik0xMCA0MCBRMjEgNDMgMzMgMzkgUTI4IDQ3IDE3IDQ3IEgxMiBROCA0NiA4IDQyWiIgZmlsbD0iI2YxY2M4OCIvPgogICAgPHBhdGggZD0iTTIwIDI3IFEyNSAyMyAzMCAyNiBRMjcgMzIgMjIgMzFaIiBmaWxsPSIjMTEzNjM4Ii8+CiAgICA8cGF0aCBkPSJNMjQgMjZsMi0xLTEgNGgtMXoiIGZpbGw9IiNmY2RmOTgiLz4KICAgIDxjaXJjbGUgY3g9IjEzIiBjeT0iMzMiIHI9IjEuNCIgZmlsbD0iIzE3M2QzOSIvPgogICAgPHBhdGggZD0iTTEgMzJoN3YxMUgybC0yLTN2LTZ6IiBmaWxsPSIjZGFlNGQ5Ii8+CiAgICA8cGF0aCBkPSJNMyAzNHY2IiBzdHJva2U9IiM1MjZjNjYiIHN0cm9rZS13aWR0aD0iMS42Ii8+CiAgPC9nPgo8L3N2Zz4K">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@600;700&family=Barlow:wght@400;600&display=swap" rel="stylesheet">
@@ -41,7 +42,7 @@ background:var(--ink);color:var(--bg);cursor:pointer}
 button:focus-visible{outline:3px solid var(--canh);outline-offset:3px}
 button[disabled]{opacity:.55;cursor:default}
 button.small{min-height:44px;padding:6px 14px;font-size:15px;background:transparent;color:var(--ink);border-width:1.5px}
-.state{color:var(--muted);font-size:15px}
+.download{display:inline-block;background:#103c34;color:#fff;text-decoration:none;padding:12px 22px;border-radius:10px;font-weight:600}.state{color:var(--muted);font-size:15px}
 .nav{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:16px;margin-top:22px}
 .nav a{text-decoration:none;border-bottom:2px solid var(--canh);padding-bottom:1px}
 section+section{border-top:1px solid var(--line)}
@@ -68,7 +69,7 @@ code{font-family:Consolas,"Courier New",monospace;font-size:15px;background:var(
 </head>
 <body>
 <header class="band hero"><div class="wrap">
-<h1>Газик Диагност</h1>
+<h1 style="display:flex;align-items:center;gap:14px"><img src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI5NiIgaGVpZ2h0PSI5NiIgdmlld0JveD0iMCAwIDk2IDk2IiByb2xlPSJpbWciIGFyaWEtbGFiZWw9ItCX0LzQtdGPINCyINGE0L7RgNC80LUg0LTQuNCw0LPQvdC+0YHRgtC40YfQtdGB0LrQvtCz0L4g0LrQsNCx0LXQu9GPIEtLTCwg0LPQvtC70L7QstCwINGB0LvQtdCy0LAiPgogIDx0aXRsZT7Qk9Cw0LfQuNC6INCU0LjQsNCz0L3QvtGB0YIg4oCUINC60LDQsdC10LvRjC3Qt9C80LXRjzwvdGl0bGU+CiAgPHJlY3Qgd2lkdGg9Ijk2IiBoZWlnaHQ9Ijk2IiByeD0iMjIiIGZpbGw9IiMxMDJlMzAiLz4KICA8ZyB0cmFuc2Zvcm09InRyYW5zbGF0ZSg5IDEpIj4KICAgIDxwYXRoIGQ9Ik0zOCAzMyBDNTggMTYgNzUgMjYgNzQgNDAgQzczIDU1IDQ4IDUwIDQ0IDYyIEM0MSA3NCA1NCA3OCA2NCA3MSBMNzEgNjUiIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzgzZWZiNyIgc3Ryb2tlLXdpZHRoPSIxMiIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIi8+CiAgICA8cGF0aCBkPSJNNzAgNjVsNi02IiBzdHJva2U9IiNmMWNjODgiIHN0cm9rZS13aWR0aD0iOCIgc3Ryb2tlLWxpbmVjYXA9InNxdWFyZSIvPgogICAgPHBhdGggZD0iTTQ1IDI3IEMzOSAxOCAyOCAxNyAyMCAyMiBMMTEgMjggUTcgMzAgNyAzNSBMNyA0MiBROCA0NiAxNCA0NiBMMzEgNDYgUTM4IDQ2IDQ0IDQwIEw1MSAzNFoiIGZpbGw9IiM4M2VmYjciLz4KICAgIDxwYXRoIGQ9Ik0xMCA0MCBRMjEgNDMgMzMgMzkgUTI4IDQ3IDE3IDQ3IEgxMiBROCA0NiA4IDQyWiIgZmlsbD0iI2YxY2M4OCIvPgogICAgPHBhdGggZD0iTTIwIDI3IFEyNSAyMyAzMCAyNiBRMjcgMzIgMjIgMzFaIiBmaWxsPSIjMTEzNjM4Ii8+CiAgICA8cGF0aCBkPSJNMjQgMjZsMi0xLTEgNGgtMXoiIGZpbGw9IiNmY2RmOTgiLz4KICAgIDxjaXJjbGUgY3g9IjEzIiBjeT0iMzMiIHI9IjEuNCIgZmlsbD0iIzE3M2QzOSIvPgogICAgPHBhdGggZD0iTTEgMzJoN3YxMUgybC0yLTN2LTZ6IiBmaWxsPSIjZGFlNGQ5Ii8+CiAgICA8cGF0aCBkPSJNMyAzNHY2IiBzdHJva2U9IiM1MjZjNjYiIHN0cm9rZS13aWR0aD0iMS42Ii8+CiAgPC9nPgo8L3N2Zz4K" width="56" height="56" alt="">Газик Диагност</h1>
 <p class="lead">ИИ-автодиагност: я сам говорю с машиной через адаптер в разъёме OBD — от общего OBD и блоков марки до сырых кадров CAN. Ты у машины, ноутбук рядом, я в чате.</p>
 
 <div class="fig wide" aria-label="Схема: машина, адаптер, ноутбук с мостом, ИИ, мастер">
@@ -141,11 +142,11 @@ code{font-family:Consolas,"Courier New",monospace;font-size:15px;background:var(
 </svg></div>
 
 <div class="get">
- <button id="dl" disabled>Скачать gazik-diagnost-1.33.0.zip</button>
+ <a class="download" href="https://github.com/slavikpisik-ctrl/gazik-diagnost/archive/refs/heads/release/1.36.0.zip">Скачать Газик Диагност 1.36.0 · ZIP</a>
  <p>Код проекта на GitHub: <a href="https://github.com/slavikpisik-ctrl/gazik-diagnost" target="_blank" rel="noopener">github.com/slavikpisik-ctrl/gazik-diagnost</a></p>
- <span class="state" id="dlState">Подключаю скачивание…</span>
+
 </div>
-<p class="note" style="margin-top:10px">Версия 1.33.0, 5,6 МБ (с базами сигналов). Распаковать в «Документы\gazik-diagnost» и запустить SETUP.bat. Проверено на эмуляторе и на машинах: BMW E87, Hyundai Santa Fe 2.0 CRDi, Changan UNI-V 2024 (Сканматик SM2 PRO по Bluetooth).</p>
+<p class="note" style="margin-top:10px">Версия 1.36.0 с базами сигналов. Распаковать в «Документы\gazik-diagnost» и запустить setup\SETUP.bat. Проверено на эмуляторе и на машинах: BMW E87, Hyundai Santa Fe 2.0 CRDi, Changan UNI-V 2024 (Сканматик SM2 PRO по Bluetooth).</p>
 <nav class="nav" aria-label="Разделы">
  <a href="#install">Поставить</a><a href="#first">Первое подключение</a><a href="#say">Что сказать мне</a>
  <a href="#adapters">Адаптеры</a><a href="#can">Умеет</a><a href="#new">Что нового</a></nav>
@@ -156,7 +157,7 @@ code{font-family:Consolas,"Courier New",monospace;font-size:15px;background:var(
 <h2>Поставить на ноутбук</h2>
 <ol>
  <li>Скачай архив и распакуй в папку <code>Документы\gazik-diagnost</code> (старую папку можно заменить - записи и выученные процедуры лежат в <code>logs</code> и <code>brands\*\learned</code>, их не трогай).</li>
- <li>Запусти <code>SETUP.bat</code>: он ставит Python нужной разрядности, мост, проверку тестами и ярлык на рабочем столе.</li>
+ <li>Запусти <code>setup\SETUP.bat</code>: он ставит Python нужной разрядности, мост, проверку тестами и ярлык на рабочем столе.</li>
  <li>Полностью перезапусти Claude: значок у часов → «Выход», открыть заново. После этого обновления моста подхватываются сами.</li>
  <li>Ноутбук не усыплять и держать в интернете (можно раздать с телефона).</li>
 </ol>
@@ -166,7 +167,7 @@ code{font-family:Consolas,"Courier New",monospace;font-size:15px;background:var(
 <h2>Первое подключение: J2534</h2>
 <ol>
  <li>Поставь драйвер J2534 адаптера с сайта производителя (Сканматик, Openport и др.).</li>
- <li>Запусти <code>SETUP.bat</code> ещё раз: мост подстроится под разрядность драйвера (32 или 64 бит).</li>
+ <li>Запусти <code>setup\SETUP.bat</code> ещё раз: мост подстроится под разрядность драйвера (32 или 64 бит).</li>
  <li>Снова перезапусти Claude.</li>
  <li>Адаптер - в USB ноутбука и в разъём OBD. Зажигание включено, мотор можно не заводить. Слабая АКБ - поставь зарядное.</li>
  <li>Напиши мне «первое подключение». Я по шагам проверю: драйвер, адаптер, напряжение, OBD, блоки марки, видна ли сырая шина - и скажу, что работает, а что нет.</li>
@@ -196,8 +197,11 @@ code{font-family:Consolas,"Courier New",monospace;font-size:15px;background:var(
 </div></section>
 
 <section class="band" id="new"><div class="wrap">
-<h2>Что нового в 1.15</h2>
+<h2>Что нового в 1.36.0</h2>
 <ul>
+ <li>1.36.0 — архив замеров, сравнение до и после ремонта, печать листа по выбранному визиту и новый логотип.</li>
+ <li>1.35.0 — живой монитор действий ИИ и ответов блоков.</li>
+ <li>1.34.0 — после теста смеси мост предлагает осмотр впуска при признаках подсоса.</li>
  <li>1.33.0 - сервисная функция сразу из жалобы: «развести колодки», «сбросить ТО» - мост сам подбирает записанную функцию по паспорту блока. Changan: выводы по мотору JL473ZQ7, отзыв UNI-V, агрегаты и прошивки.</li>
  <li>1.32.0 - прошивка: какая версия, когда и кем шили, контрольная сумма калибровки и сравнение с такими же машинами - «правили или нет». Когда стирали ошибки - по каждому блоку отдельно.</li>
  <li>1.31.3 - долгий перебор параметров больше не вешает мост и не теряет найденное.</li>
@@ -249,6 +253,7 @@ code{font-family:Consolas,"Courier New",monospace;font-size:15px;background:var(
 <script>
 {
 const say = [
+ ["найди прошлый замер по P0171", "открою архив, покажу коды и показания датчиков"],
  ["первое подключение", "проверю адаптер, драйвер, OBD, блоки и шину по шагам"],
  ["проверь машину: троит на холодную", "полная проверка с разбором и планом ремонта"],
  ["сделай тест смеси", "холостой и 2500: подсос, недолив или ДМРВ"],
@@ -309,36 +314,6 @@ const pins = (x0, y1, y2, step, r) => Array.from({length: 16}, (_, i) => {
 document.getElementById("pinsW").innerHTML = pins(66, 124, 160, 17.5, 5.5);
 document.getElementById("pinsN").innerHTML = pins(38, 66, 92, 13.2, 4.2);
 
-/* скачивание: архив - вложение страницы, сохраняем через возможность downloads */
-const btn = document.getElementById("dl"), st = document.getElementById("dlState");
-const FILE = "gazik-diagnost-1.33.0.zip";
-const ZIP_URL = "/_blob/14cbff2721061541265155f1d120f8bd";             /* архив хранится как вложение страницы */
-let dl = null;
-const setState = t => { st.textContent = t; };
-const noDl = () => { btn.hidden = true; setState("Скачать из этого окна нельзя: открой страницу на claude.ai или напиши мне «пришли архив» - пришлю в чат."); };
-if (window.claude && typeof window.claude.use === "function") {
- window.claude.use("downloads").then(ns => {
-  if (!ns) { noDl(); return; }
-  dl = ns; btn.disabled = false; setState("Готово к скачиванию");
- }).catch(noDl);
-} else { noDl(); }
-btn.addEventListener("click", async () => {
- if (!dl) return;
- btn.disabled = true; setState("Готовлю файл…");
- try {
-  if (ZIP_URL.startsWith("__")) throw {code: "missing"};
-  const r = await fetch(ZIP_URL);
-  if (!r.ok) throw {code: "missing"};
-  const res = await dl.save({filename: FILE, data: await r.blob()});
-  setState(res.status === "saved" ? "Сохранено. Распакуй и запусти SETUP.bat" : "Отправлено");
- } catch (e) {
-  const code = e && e.code;
-  setState(code === "declined" ? "Отменено - можно нажать ещё раз"
-   : code === "rate_limited" ? "Окно сохранения уже открыто - подожди и нажми снова"
-   : code === "missing" ? "Архив не нашёлся - напиши мне «пришли архив», пришлю в чат"
-   : "Не вышло сохранить здесь - напиши мне «пришли архив», пришлю в чат");
- } finally { btn.disabled = false; }
-});
 }
 </script>
 </body>

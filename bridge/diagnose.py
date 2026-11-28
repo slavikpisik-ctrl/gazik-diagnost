@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import re
 import time
+from uuid import uuid4
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -295,14 +296,23 @@ class Snapshot:
     freeze: Dict[str, float] = field(default_factory=dict)         # стоп-кадр: PID hex -> значение
     freeze_code: str = ""                                          # код, записавший стоп-кадр
     selftests: List[List[int]] = field(default_factory=list)       # режим 06: [ЭБУ, MID, TID, ед., знач, мин, макс]
+    visit: str = ""                   # имя журнала текущего подключения, у старых снимков пусто
 
     def get(self, pid: int) -> Optional[float]:
         return self.live.get(f"{pid:02X}")
 
     def save(self, folder: Path) -> Path:
         folder.mkdir(parents=True, exist_ok=True)
-        path = folder / time.strftime(f"%Y%m%d_%H%M%S_{self.stage}.json", time.localtime(self.ts))
-        path.write_text(json.dumps(self.__dict__, ensure_ascii=False, indent=1), "utf-8")
+        if self.stage not in ("idle", "2500", "off"):
+            raise ValueError("режим снимка: idle, 2500 или off")
+        stamp = time.strftime("%Y%m%d_%H%M%S", time.localtime(self.ts))
+        path = folder / f"{stamp}_{self.stage}_{uuid4().hex[:12]}.json"
+        tmp = path.with_suffix(".tmp")
+        try:
+            tmp.write_text(json.dumps(self.__dict__, ensure_ascii=False, indent=1), "utf-8")
+            tmp.replace(path)
+        finally:
+            tmp.unlink(missing_ok=True)
         return path
 
     @staticmethod

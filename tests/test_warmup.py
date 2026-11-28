@@ -186,21 +186,31 @@ def test_job_stop_and_events(tmp_path):
 def test_tool_on_emulator(home, monkeypatch):
     from bridge import server as srv
     from bridge.session import Session
+
+    def completed():
+        # job_status также возвращает промежуточное событие (например, ОЖ достигла 105 °C).
+        deadline = time.monotonic() + 20
+        while not srv.session.job.finished.is_set():
+            remaining = deadline - time.monotonic()
+            assert remaining > 0, srv.job_status(wait_seconds=0)
+            srv.job_status(wait_seconds=remaining)
+        return srv.job_status(wait_seconds=0)
+
     monkeypatch.setattr(srv, "session", Session(home))
     assert "Фоновых замеров нет" in srv.job_status(wait_seconds=0)
     srv.connect("sim")
     started = srv.warmup_test()
     assert "пошёл фоном" in started and "ОЖ сейчас 15 °C" in started
-    out = srv.job_status(wait_seconds=20)
+    out = completed()
     assert "термостат открылся при 88 °C" in out and "в норме" in out and "_warmup.csv" in out
     srv.session.detach()
     srv.connect("sim", "thermostat")
     srv.warmup_test()
-    assert "термостат открыт" in srv.job_status(wait_seconds=20)
+    assert "термостат открыт" in completed()
     srv.session.detach()
     srv.connect("sim", "overheat")
     srv.warmup_test()
-    out = srv.job_status(wait_seconds=20)
+    out = completed()
     assert "ПЕРЕГРЕВ" in out and "Заглушить мотор" in out
     journal = srv.session.journal_path.read_text(encoding="utf-8")
     assert '"kind": "warmup_test"' in journal and '"overheat"' in journal

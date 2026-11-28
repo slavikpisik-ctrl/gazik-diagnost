@@ -29,6 +29,7 @@ TITLES = {
     "procedure_undo": "Откат процедуры", "param_scan": "Поиск параметров блока",
     "param_hunt": "Сопоставление параметров", "case_note": "Запись вывода по машине",
     "garage": "История мастерской", "car_info": "Сведения об автомобиле",
+    "snapshot_list": "Поиск в архиве", "snapshot_review": "Просмотр замеров",
     "signals_find": "Поиск сигналов", "journal_tail": "Просмотр журнала", "share": "Обмен опытом",
     "block_catalog": "Каталог блоков", "service_find": "Подбор сервисной функции",
     "can_listen": "Прослушивание шины", "capture_start": "Начало записи шины",
@@ -42,7 +43,7 @@ VIN = re.compile(r"\b[A-HJ-NPR-Z0-9]{17}\b", re.I)
 
 
 def summary(tool, result):
-    if tool in ("report", "case_note", "garage", "share", "journal_tail", "guide", "capture_decode"):
+    if tool in ("report", "case_note", "garage", "snapshot_list", "snapshot_review", "share", "journal_tail", "guide", "capture_decode"):
         return ""
     lines = result.strip().splitlines()
     if tool == "next_step":
