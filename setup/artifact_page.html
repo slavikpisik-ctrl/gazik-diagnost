@@ -141,11 +141,11 @@ code{font-family:Consolas,"Courier New",monospace;font-size:15px;background:var(
 </svg></div>
 
 <div class="get">
- <button id="dl" disabled>Скачать gazik-diagnost-1.31.2.zip</button>
+ <button id="dl" disabled>Скачать gazik-diagnost-1.32.0.zip</button>
  <p>Код проекта на GitHub: <a href="https://github.com/slavikpisik-ctrl/gazik-diagnost" target="_blank" rel="noopener">github.com/slavikpisik-ctrl/gazik-diagnost</a></p>
  <span class="state" id="dlState">Подключаю скачивание…</span>
 </div>
-<p class="note" style="margin-top:10px">Версия 1.31.2, 5,6 МБ (с базами сигналов). Распаковать в «Документы\gazik-diagnost» и запустить SETUP.bat. Проверено на эмуляторе и на машинах: BMW E87, Hyundai Santa Fe 2.0 CRDi, Changan UNI-V 2024 (Сканматик SM2 PRO по Bluetooth).</p>
+<p class="note" style="margin-top:10px">Версия 1.32.0, 5,6 МБ (с базами сигналов). Распаковать в «Документы\gazik-diagnost» и запустить SETUP.bat. Проверено на эмуляторе и на машинах: BMW E87, Hyundai Santa Fe 2.0 CRDi, Changan UNI-V 2024 (Сканматик SM2 PRO по Bluetooth).</p>
 <nav class="nav" aria-label="Разделы">
  <a href="#install">Поставить</a><a href="#first">Первое подключение</a><a href="#say">Что сказать мне</a>
  <a href="#adapters">Адаптеры</a><a href="#can">Умеет</a><a href="#new">Что нового</a></nav>
@@ -198,6 +198,8 @@ code{font-family:Consolas,"Courier New",monospace;font-size:15px;background:var(
 <section class="band" id="new"><div class="wrap">
 <h2>Что нового в 1.15</h2>
 <ul>
+ <li>1.32.0 - прошивка: какая версия, когда и кем шили, контрольная сумма калибровки и сравнение с такими же машинами - «правили или нет». Когда стирали ошибки - по каждому блоку отдельно.</li>
+ <li>1.31.3 - долгий перебор параметров больше не вешает мост и не теряет найденное.</li>
  <li>1.31.2 - Changan: свой словарь на 26 блоков, найденных на живой машине (UNI-V 2024): VIN сам ведёт в него, ошибки читаются со всех блоков.</li>
  <li>1.31.1 - установка на ноутбук с 32-битным драйвером (Сканматик) больше не падает: SETUP сам ставит 32-битного помощника.</li>
  <li>1.31.0 - тормоз: мост не даст спокойно «развести», если нечем «свести» - предупредит; запуск только для того же блока.</li>
@@ -308,8 +310,8 @@ document.getElementById("pinsN").innerHTML = pins(38, 66, 92, 13.2, 4.2);
 
 /* скачивание: архив - вложение страницы, сохраняем через возможность downloads */
 const btn = document.getElementById("dl"), st = document.getElementById("dlState");
-const FILE = "gazik-diagnost-1.31.2.zip";
-const ZIP_URL = "/_blob/6e174142d1dbfb0caf21c2920e364324";             /* архив хранится как вложение страницы */
+const FILE = "gazik-diagnost-1.32.0.zip";
+const ZIP_URL = "/_blob/99ae5d446602c892432eb667d2f159fd";             /* архив хранится как вложение страницы */
 let dl = null;
 const setState = t => { st.textContent = t; };
 const noDl = () => { btn.hidden = true; setState("Скачать из этого окна нельзя: открой страницу на claude.ai или напиши мне «пришли архив» - пришлю в чат."); };
