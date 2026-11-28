@@ -141,3 +141,31 @@ def match(home: Path, target: Dict[str, str], kind: str = "", exclude_brand: str
         found.append({**pr, "score": s, "why": confidence(s), "fp": cfp})
     found.sort(key=lambda x: (-x["score"], x["status"] != "verified"))
     return found[:limit]
+
+
+# Жалоба мастера словами -> вид сервисной функции (1.36). Чтобы не помнить имена system:
+# «не развести колодки», «не идёт регенерация сажевика», «после чистки дросселя плавают обороты».
+SYSTEM_PHRASES: List[tuple] = [
+    ("epb", r"колод|суппорт|ручник|стояноч|\bepb\b|parking|электроручн|ручной тормоз|"
+            r"развест|развед|не отпуска.*тормоз"),
+    ("dpf", r"сажев|\bdpf\b|\bfap\b|\bgpf\b|регенер|прожиг|сажа|particulate"),
+    ("throttle", r"дроссел|throttle|заслонк|плава.* оборот.*чистк|чистк.*дроссел|после чистки"),
+    ("injector", r"форсун|inject|\bima\b|коды форсунок|кодировк.*форсун"),
+    ("service_reset", r"сброс.*сервис|сервисн.*интервал|межсервис|\bто\b.*сброс|сброс.*\bто\b|"
+                      r"замен.*масл|масло.*сброс|service reset|oil reset|ключик|гаечный ключ"),
+    ("adapt_reset", r"адаптац|адаптив|обучен|сброс.*адапт|\bадапт|relearn|learn"),
+]
+
+
+def system_from_text(text: str) -> str:
+    """Вид сервисной функции по жалобе словами; '' - не похоже ни на одну.
+    Уже правильное имя (epb, dpf...) возвращается как есть."""
+    low = (text or "").lower().strip()
+    if not low:
+        return ""
+    if low in {k for k, _ in SYSTEM_PHRASES}:
+        return low
+    for key, rx in SYSTEM_PHRASES:
+        if re.search(rx, low):
+            return key
+    return ""

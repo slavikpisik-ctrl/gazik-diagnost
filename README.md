@@ -49,6 +49,7 @@ The user interface and the AI's answers are in Russian.
   module's supplier hardware number (UDS) and finds an already-recorded routine (release EPB pads, service
   reset) for the same unit from another make. Nothing is invented - only a real scanner recording, run with
   confirmation and a return-to-normal step.
+  The function can be named in the mechanic's own words ("can't release the pads", "DPF won't regenerate").
 - **Experience:** the bridge remembers every car (how it connected, what modules support, conclusions)
   and gets faster with each connection; shared conclusions per make and engine.
 - **Volumetric efficiency test:** a wide-open-throttle pull - VE from the MAF per RPM band against norms:

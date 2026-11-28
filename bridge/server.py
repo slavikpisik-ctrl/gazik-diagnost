@@ -2314,9 +2314,19 @@ _SYSTEM_WORDS = {
 }
 
 
+_SYSTEM_TITLE = {
+    "epb": "стояночный тормоз, развести колодки",
+    "dpf": "сажевый фильтр, регенерация",
+    "throttle": "адаптация дросселя",
+    "injector": "коды форсунок",
+    "adapt_reset": "сброс адаптаций",
+    "service_reset": "сброс сервисного интервала",
+}
+
+
 @server.tool(annotations=READ)
 @_safe
-def service_find(system: str, module: str = "", brand: str = "") -> str:
+def service_find(system: str = "", module: str = "", brand: str = "", complaint: str = "") -> str:
     """Найти записанную сервисную функцию (EPB «развести колодки», сброс сервиса, дроссель...) для
     ТАКОГО ЖЕ блока, что стоит на машине - даже если марки нет в словаре и сканеры её «не умеют».
 
@@ -2325,6 +2335,9 @@ def service_find(system: str, module: str = "", brand: str = "") -> str:
     у поставщика, UDS F192) и ищет процедуру по железу, а не по шильдику марки.
 
     system: вид функции - epb (стояночный тормоз), dpf, throttle, injector, adapt_reset, service_reset.
+            Можно просто словами мастера («не развести колодки», «не идёт регенерация сажевика») -
+            мост сам поймёт, какая это функция.
+    complaint: жалоба словами, если system не указан (то же самое, что слова в system).
     module: адрес блока '7A0:7A8' из scan_modules (обязателен, если марки нет в словаре).
     brand:  марка машины; пусто - определю по VIN.
 
@@ -2332,6 +2345,13 @@ def service_find(system: str, module: str = "", brand: str = "") -> str:
     Мост НЕ придумывает команды блоку сам - показывает только реально записанную процедуру.
     """
     from . import service_match as sm
+    words = (system or "").strip() or complaint.strip()
+    system = sm.system_from_text(words) or sm.system_from_text(complaint)
+    if not system:
+        return (f"Не понял, какая сервисная функция нужна по «{words}». Скажи словами: колодки/ручник "
+                "(epb), сажевик (dpf), дроссель (throttle), форсунки (injector), сброс ТО "
+                "(service_reset), адаптации (adapt_reset).")
+    guessed = words.lower() != system
     t = session.need()
     folder = brand.strip().lower() or (obd2.brand_from_vin(session.vin)[1] if session.vin else "")
     try:
@@ -2345,7 +2365,8 @@ def service_find(system: str, module: str = "", brand: str = "") -> str:
         syn = _SYSTEM_WORDS.get(system.lower().strip(), [system.lower().strip()])
         targets = [m for m in table.modules if any(w in (m.key + " " + m.name).lower() for w in syn)]
         if not targets:
-            return (f"Не знаю, какой блок на этой машине отвечает за «{system}». Укажи адрес: "
+            return (f"Понял как «{_SYSTEM_TITLE.get(system, system)}». " if guessed else "") + (
+                    f"Не знаю, какой блок на этой машине отвечает за «{system}». Укажи адрес: "
                     f"service_find(system='{system}', module='7A0:7A8') - адрес возьми из scan_modules.")
     best: List[Dict] = []
     seen_fp: Optional[Dict[str, str]] = None
@@ -2362,7 +2383,8 @@ def service_find(system: str, module: str = "", brand: str = "") -> str:
             best, seen_fp = found, fp
             break
     if seen_fp is None:
-        return ("Блок не отдал паспорт (номер поставщика по UDS F192) - по железу подобрать нельзя. "
+        return (f"Понял как «{_SYSTEM_TITLE.get(system, system)}» ({system}). " if guessed else "") + (
+                "Блок не отдал паспорт (номер поставщика по UDS F192) - по железу подобрать нельзя. "
                 "Останется записать функцию со сканера, который эту машину умеет: procedure_draft.")
     from . import catalog
     catalog.record(session.home, seen_fp, folder, "read", kind=system.lower().strip())
@@ -2371,12 +2393,14 @@ def service_find(system: str, module: str = "", brand: str = "") -> str:
                    + ", ".join(f"{b} ({s})" for b, s in places[:6]) + ".") if places else ""
     who = ", ".join(x for x in (seen_fp.get("supplier"),
                                 seen_fp.get("supplier_hw") and "№ " + seen_fp["supplier_hw"]) if x)
+    head = f"Понял как «{_SYSTEM_TITLE.get(system, system)}» ({system}). " if guessed else ""
     if not best:
         tail = (" " + places_line + " Там можно записать функцию - дальше подтянется и сюда.") if places else ""
-        return (f"Блок опознан ({who}), но процедуры «{system}» для такого же блока в базе пока нет. "
+        return head + (f"Блок опознан ({who}), но процедуры «{system}» для такого же блока в базе пока нет. "
                 "Запиши её со сканера на любой машине с этим же блоком (procedure_draft) - дальше "
                 "сработает и на этой, даже если её марки нет в словаре." + tail)
-    lines = [f"Блок на машине: {who}. Нашёл записанную функцию для ТАКОГО ЖЕ блока:"]
+    lines = ([f"Понял как «{_SYSTEM_TITLE.get(system, system)}» ({system})."] if guessed else [])
+    lines.append(f"Блок на машине: {who}. Нашёл записанную функцию для ТАКОГО ЖЕ блока:")
     for f in best:
         lines.append(f"  • {f['title']} (записана на марке {f['brand']}, {f['why']}, {f['status']}) - "
                      f"procedure_run(brand='{f['brand']}', name='{f['name']}', reason='...')")
@@ -3239,7 +3263,17 @@ def next_step(symptoms: str = "") -> str:
     out = brain.render(st, names, plans, can_obd, notes, checks, session.home, brand, shown)
     if shown:
         session.write_journal({"t": time.time(), "kind": "plan", "steps": shown})
-    return _repeat_text(st.symptoms, codes) + out
+    return _repeat_text(st.symptoms, codes) + _service_hint(st.symptoms) + out
+
+
+def _service_hint(symptoms: str) -> str:
+    """Жалоба - это сервисная функция, а не поломка: сразу подсказать service_find (1.36)."""
+    from . import service_match as sm
+    key = sm.system_from_text(symptoms) if symptoms and len(symptoms.split()) <= 12 else ""
+    if not key:
+        return ""
+    return (f"СЕРВИСНАЯ ФУНКЦИЯ? Похоже на «{_SYSTEM_TITLE.get(key, key)}»: service_find('{key}') "
+            "подберёт записанную функцию по железу блока.\n")
 
 
 def _repeat_text(symptoms: str, codes: List[str]) -> str:
