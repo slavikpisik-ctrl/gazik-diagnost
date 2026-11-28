@@ -2,10 +2,18 @@
 import pytest
 
 from bridge import server as s
+from bridge.session import Session
+
+
+@pytest.fixture(autouse=True)
+def isolated_session(home, monkeypatch):
+    monkeypatch.setattr(s, "session", Session(home))
+    yield
+    s.session.detach()
 
 
 @pytest.fixture()
-def kline(home):
+def kline():
     s.connect(adapter="sim", port="lada-kline", protocol="kline")
     yield
     s.disconnect()
@@ -43,7 +51,7 @@ def test_live_record_names_known_ecu(kline, monkeypatch):
     assert "Подача топлива, мм³ [21 2F.3]: 9" in out and "21 2F.1" not in out
 
 
-def test_kline_pin_switch(home):
+def test_kline_pin_switch():
     out = s.connect(adapter="sim", port="lada-kline", protocol="kline:8")
     try:
         assert "пин 8" in out
@@ -54,7 +62,7 @@ def test_kline_pin_switch(home):
     assert "не включаю" in s.connect(adapter="sim", port="lada-kline", protocol="kline:1")
 
 
-def test_full_check_returns_result_when_fast(home):
+def test_full_check_returns_result_when_fast():
     s.connect(adapter="sim", port="kia")
     out = s.full_check()
     try:

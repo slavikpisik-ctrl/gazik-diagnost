@@ -1,23 +1,15 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-label="Газик Диагност: иконка, змея-кабель с OBD-разъёмом">
-<title>Газик Диагност</title>
-<rect width="512" height="512" rx="112" fill="#1b2128"></rect>
-<path d="M256 250 C256 320 150 310 150 370 C150 430 300 440 360 410" fill="none" stroke="#f07800" stroke-width="58" stroke-linecap="round"></path>
-<path d="M256 250 C256 320 150 310 150 370 C150 430 300 440 360 410" fill="none" stroke="#1d9a53" stroke-width="58" stroke-dasharray="26 34" stroke-dashoffset="-40"></path>
-<g transform="translate(390 395) rotate(-26.6)">
-<rect x="-26" y="-32" width="70" height="64" rx="10" fill="#3a4550" stroke="#0b0d0f" stroke-width="4"></rect>
-<path d="M-4 -16 L32 -16 L26 16 L2 16 Z" fill="#15181b" stroke="#f07800" stroke-width="3" stroke-linejoin="round"></path>
-<g fill="#f07800"><circle cx="4" cy="-7" r="2.4"></circle><circle cx="11" cy="-7" r="2.4"></circle><circle cx="18" cy="-7" r="2.4"></circle><circle cx="25" cy="-7" r="2.4"></circle><circle cx="8" cy="6" r="2.4"></circle><circle cx="15" cy="6" r="2.4"></circle><circle cx="22" cy="6" r="2.4"></circle></g>
-</g>
-<ellipse cx="256" cy="190" rx="96" ry="80" fill="#f07800"></ellipse>
-<circle cx="196" cy="216" r="13" fill="#ffb366" opacity="0.55"></circle>
-<circle cx="316" cy="216" r="13" fill="#ffb366" opacity="0.55"></circle>
-<ellipse cx="220" cy="176" rx="27" ry="29" fill="#ffffff"></ellipse>
-<ellipse cx="292" cy="176" rx="27" ry="29" fill="#ffffff"></ellipse>
-<circle cx="224" cy="182" r="14" fill="#15181b"></circle>
-<circle cx="296" cy="182" r="14" fill="#15181b"></circle>
-<circle cx="231" cy="174" r="5" fill="#ffffff"></circle>
-<circle cx="303" cy="174" r="5" fill="#ffffff"></circle>
-<path d="M256 240 L256 286 M256 286 L243 302 M256 286 L269 302" fill="none" stroke="#0b0d0f" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"></path>
-<path d="M256 240 L256 286 M256 286 L243 302 M256 286 L269 302" fill="none" stroke="#d52a1f" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"></path>
-<path d="M214 224 Q256 252 298 224" fill="none" stroke="#15181b" stroke-width="7" stroke-linecap="round"></path>
+<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 96 96" role="img" aria-label="Змея в форме диагностического кабеля KKL, голова слева">
+  <title>Газик Диагност — кабель-змея</title>
+  <rect width="96" height="96" rx="22" fill="#102e30"/>
+  <g transform="translate(9 1)">
+    <path d="M38 33 C58 16 75 26 74 40 C73 55 48 50 44 62 C41 74 54 78 64 71 L71 65" fill="none" stroke="#83efb7" stroke-width="12" stroke-linecap="round"/>
+    <path d="M70 65l6-6" stroke="#f1cc88" stroke-width="8" stroke-linecap="square"/>
+    <path d="M45 27 C39 18 28 17 20 22 L11 28 Q7 30 7 35 L7 42 Q8 46 14 46 L31 46 Q38 46 44 40 L51 34Z" fill="#83efb7"/>
+    <path d="M10 40 Q21 43 33 39 Q28 47 17 47 H12 Q8 46 8 42Z" fill="#f1cc88"/>
+    <path d="M20 27 Q25 23 30 26 Q27 32 22 31Z" fill="#113638"/>
+    <path d="M24 26l2-1-1 4h-1z" fill="#fcdf98"/>
+    <circle cx="13" cy="33" r="1.4" fill="#173d39"/>
+    <path d="M1 32h7v11H2l-2-3v-6z" fill="#dae4d9"/>
+    <path d="M3 34v6" stroke="#526c66" stroke-width="1.6"/>
+  </g>
 </svg>

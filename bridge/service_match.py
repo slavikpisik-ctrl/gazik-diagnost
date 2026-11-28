@@ -91,6 +91,8 @@ def score(target: Dict[str, str], cand: Dict[str, str]) -> int:
         s += 25
     if s == 0 and tsup and csup and tsup != csup:
         return 0                               # разные поставщики и нет совпадения железа
+    if not th or th != ch:                      # совпадения ПО и поставщика не заменяют номер железа
+        return min(s, RUN_MIN - 1)
     return s
 
 

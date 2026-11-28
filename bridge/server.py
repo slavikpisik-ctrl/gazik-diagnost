@@ -16,14 +16,15 @@ import sys
 import re
 import time
 from pathlib import Path
+from urllib.parse import quote_from_bytes
 from typing import Dict, List, Optional, Tuple
 
 from mcp.server.mcpserver import MCPServer
-from mcp.types import ToolAnnotations
+from mcp.types import Icon, ToolAnnotations
 
 from . import diesel as diesel_mod, ve as ve_mod, fastpoll, __version__, obd2
 from . import procedures as procs
-from . import dtc_text, tp20
+from . import dtc_text, history, tp20
 from .tp20 import Tp20Transport
 from .brands import BrandError, BrandTable, Module, available_brands
 from .capture import capture_name, decode_frames, load_capture, render
@@ -59,7 +60,9 @@ INSTRUCTIONS = (
     "адаптер за раз держит кто-то один (окно или ты)."
 )
 
-server = MCPServer("gazik", title="Газик Диагност", instructions=INSTRUCTIONS, version=__version__)
+_MARK = (Path(__file__).resolve().parents[1] / "docs" / "icon.svg").read_bytes()
+server = MCPServer("gazik", title="Газик Диагност", instructions=INSTRUCTIONS, version=__version__,
+                   icons=[Icon(src="data:image/svg+xml," + quote_from_bytes(_MARK), mimeType="image/svg+xml")])
 session = Session()
 
 READ = ToolAnnotations(read_only_hint=True)
@@ -732,9 +735,8 @@ def _live_sampler(t: Transport, what: str, brand: str, module: str):
             for pid in pids:
                 data = got.get(pid)
                 if data is None and pid not in fast and pid not in state["silent"]:
-                    answers = [p for _, p in _obd(t, bytes([0x01, pid]), 0.4)
-                               if len(p) >= 3 and p[0] == 0x41 and p[1] == pid]
-                    data = answers[0][2:] if answers else None
+                    replies = _pid_per_ecu(t, pid)
+                    data = replies[0][1] if replies else None
                     if data is None and state["first"]:
                         state["silent"].add(pid)      # никто не ответил - дальше не ждём его каждый круг
                 decoded = obd2.decode_pid(pid, data) if data is not None else None
@@ -1941,9 +1943,10 @@ def job_status(wait_seconds: float = 45, stop: bool = False) -> str:
 
 
 REPORT_CSS = """body{font:15px/1.5 'Segoe UI',Arial,sans-serif;color:#1d232a;max-width:760px;margin:24px auto;padding:0 18px}
+header{display:flex;align-items:center;gap:10px;font-weight:700;margin-bottom:24px}header svg{width:36px;height:36px}
 h1{font-size:22px;margin:0 0 4px}.muted{color:#66707a;font-size:13px}table{border-collapse:collapse;width:100%;margin:8px 0}
 td{border-bottom:1px solid #e3e7eb;padding:6px 4px;vertical-align:top}td:first-child{color:#66707a;width:34%}
-h2{font-size:16px;margin:22px 0 6px;border-bottom:2px solid #ff8a1f;padding-bottom:3px}
+h2{font-size:16px;margin:22px 0 6px;border-bottom:2px solid #007963;padding-bottom:3px}
 pre{white-space:pre-wrap;font:14px/1.5 'Segoe UI',Arial,sans-serif;margin:0}.sign{margin-top:40px;display:flex;gap:40px}
 .sign div{flex:1;border-top:1px solid #1d232a;padding-top:4px;font-size:13px;color:#66707a}
 @media print{body{margin:0}}"""
@@ -1959,11 +1962,10 @@ _VISIT_DANGER = {"procedure_run": "сервисная функция", "clear_dt
                  "uds_change": "запись параметра", "can_send": "команда в шину"}
 
 
-def _visit_summary():
+def _visit_summary(path):
     """Из журнала сессии: ([что сделали], [что осталось по плану], итог-минуты). Для листа клиента."""
-    path = session.journal_path
     done, plan, plan_min, found = [], [], 0, ""
-    if path is None or not path.is_file():
+    if path is None or path.is_symlink() or not path.is_file():
         return done, plan, plan_min
     for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
         try:
@@ -1987,26 +1989,71 @@ def _visit_summary():
     return done, plan, plan_min
 
 
+@server.tool(annotations=READ)
+@_safe(lock=False)
+def snapshot_list(query: str = "", limit: int = 20) -> str:
+    """Найти сохранённые диагностики по VIN или его части, жалобе, дате в имени (ГГГГММДД) и коду. Работает без адаптера."""
+    rows, skipped = history.listing(session.home / "logs" / "diag", query, limit)
+    lines = [f"{r['name']} · {r['date']} · VIN …{r['vin'] or '?'} · {r['stage']} · "
+             f"{', '.join(r['codes']) or 'без кодов'} · {r['symptoms']}" for r in rows]
+    if not lines:
+        lines.append("Снимки не найдены.")
+    if skipped:
+        lines.append(f"Нечитаемых файлов пропущено: {skipped}.")
+    return "\n".join(lines)
+
+
+@server.tool(annotations=READ)
+@_safe(lock=False)
+def snapshot_review(name: str, before: str = "") -> str:
+    """Открыть прошлый замер без машины. Передай before для сравнения кодов и общих датчиков двух снимков одной машины."""
+    folder = session.home / "logs" / "diag"
+    snap = history.read(folder, name)
+    if before.strip():
+        if before.strip().removesuffix(".json") == name.strip().removesuffix(".json"):
+            raise ValueError("выбери два разных снимка")
+        return history.comparison(history.read(folder, before), snap)
+    lines = [f"Снимок {name} · {snap.stage}", snap.symptoms]
+    for label, codes in (("Сохранённые", snap.stored), ("Ожидающие", snap.pending)):
+        lines.append(label + ": " + (", ".join(dtc_text.with_text(c) for c in codes) or "нет"))
+    for pid, (label, unit, _) in obd2.PIDS.items():
+        value = snap.get(pid)
+        if value is not None:
+            lines.append(f"{label}: {value:g} {unit}")
+    return "\n".join(line for line in lines if line)
+
+
 @server.tool(annotations=LOCAL_WRITE)
 @_safe
-def report(findings: str, title: str = "Лист диагностики", service: str = "", customer: str = "") -> str:
+def report(findings: str, title: str = "Лист диагностики", service: str = "", customer: str = "",
+           snapshot: str = "") -> str:
     """Лист диагностики для клиента: аккуратная страница (HTML, печатается в PDF из браузера)
     в logs/reports. Данные машины (VIN, коды с расшифровкой, ключевые замеры) мост берёт из
-    последнего снимка diagnose/full_check сам. findings - твой вывод для клиента простыми
+    последнего снимка текущего подключения. Для прошлого визита укажи snapshot из snapshot_list.
+    findings - твой вывод для клиента простыми
     словами: что нашли, причина, что сделать и в каком порядке. service/customer - по желанию."""
+    path = _report_file(findings, title, service, customer, snapshot)
+    return (f"Лист готов: {path}\nОткрыть двойным щелчком, печать в PDF - Ctrl+P, "
+            f"принтер «Microsoft Print to PDF».")
+
+
+def _report_file(findings: str, title: str, service: str, customer: str, snapshot: str) -> Path:
     import datetime as dt
     import html
-    from . import diagnose as dg
+    from uuid import uuid4
     folder = session.home / "logs" / "diag"
-    snaps = sorted(folder.glob("*.json")) if folder.is_dir() else []
-    snap = dg.Snapshot.load(snaps[-1]) if snaps else None
+    name = snapshot.strip() or session.last_snapshot
+    if not name and session.transport is None and any(folder.glob("*.json")):
+        raise ValueError("выбери снимок из snapshot_list и передай его в report(snapshot=...)")
+    snap = history.read(folder, name) if name else None
     esc = html.escape
     now = dt.datetime.now()
-    rows = [("Дата", now.strftime("%d.%m.%Y %H:%M"))]
+    rows = [("Лист составлен", now.strftime("%d.%m.%Y %H:%M"))]
     if customer.strip():
         rows.append(("Клиент", customer.strip()))
     codes: List[str] = []
     if snap is not None:
+        rows.append(("Дата замера", dt.datetime.fromtimestamp(snap.ts).strftime("%d.%m.%Y %H:%M:%S")))
         brand_name, _ = obd2.brand_from_vin(snap.vin)
         rows += [("Автомобиль", brand_name if snap.vin else "—"), ("VIN", snap.vin or "не прочитан")]
         codes = [dtc_text.with_text(c) + (" (ожидающий)" if c in snap.pending and c not in snap.stored else "")
@@ -2017,7 +2064,12 @@ def report(findings: str, title: str = "Лист диагностики", servic
                 rows.append((name, f"{v:g} {unit}"))
     table = "".join(f"<tr><td>{esc(a)}</td><td>{esc(str(b))}</td></tr>" for a, b in rows)
     codes_html = "".join(f"<li>{esc(c)}</li>" for c in codes) or "<li>сохранённых кодов нет</li>"
-    done, plan, plan_min = _visit_summary()
+    if snap is None:
+        codes_html = "<li>Данные о кодах не записаны</li>"
+    journal = session.journal_path if not snapshot.strip() else None
+    if snap and isinstance(snap.visit, str) and re.fullmatch(r"[\w-]+\.jsonl", snap.visit):
+        journal = session.home / "logs" / "sessions" / snap.visit
+    done, plan, plan_min = _visit_summary(journal)
     visit = ""
     if done:
         visit += "<h2>Что сделали на диагностике</h2><ul>" + "".join(
@@ -2026,8 +2078,9 @@ def report(findings: str, title: str = "Лист диагностики", servic
         tail = f" Если неисправность ещё не устранена, на это нужно ориентировочно ~{plan_min} мин работы." if plan_min else ""
         visit += "<h2>Что осталось проверить</h2><ul>" + "".join(
             f"<li>{esc(st)}</li>" for st in plan[:6]) + "</ul>" + (f"<div class='muted'>{esc(tail.strip())}</div>" if tail else "")
+    mark = _MARK.decode("utf-8")
     page = (f"<!DOCTYPE html><html lang='ru'><head><meta charset='utf-8'><title>{esc(title)}</title>"
-            f"<style>{REPORT_CSS}</style></head><body><h1>{esc(title)}</h1>"
+            f"<style>{REPORT_CSS}</style></head><body><header>{mark} Газик Диагност</header><h1>{esc(title)}</h1>"
             f"<div class='muted'>{esc(service.strip() or 'Автосервис')} · Газик Диагност {__version__}</div>"
             f"<h2>Автомобиль</h2><table>{table}</table><h2>Коды неисправностей</h2><ul>{codes_html}</ul>"
             f"{visit}"
@@ -2035,11 +2088,9 @@ def report(findings: str, title: str = "Лист диагностики", servic
             f"<div class='sign'><div>Мастер-диагност</div><div>Клиент</div></div></body></html>")
     out = session.home / "logs" / "reports"
     out.mkdir(parents=True, exist_ok=True)
-    vin = snap.vin if snap is not None and snap.vin else "без-VIN"
-    path = out / f"{now:%Y%m%d_%H%M}_{vin}.html"
+    path = out / f"{now:%Y%m%d_%H%M%S}_{uuid4().hex[:12]}.html"
     path.write_text(page, "utf-8")
-    return (f"Лист готов: {path}\nОткрыть двойным щелчком, печать в PDF - Ctrl+P, "
-            f"принтер «Microsoft Print to PDF».")
+    return path
 
 
 class FullCheckJob(Job):
@@ -2295,21 +2346,25 @@ def diagnose(symptoms: str = "", stage: str = "idle", compare_with: str = "") ->
     from . import diagnose as dg
 
     t = session.need()
-    snap = dg.Snapshot(ts=time.time(), stage=stage.strip() or "idle", symptoms=symptoms)
+    stage = stage.strip() or "idle"
+    if stage not in ("idle", "2500", "off"):
+        raise ValueError("режим снимка: idle, 2500 или off")
+    snap = dg.Snapshot(ts=time.time(), stage=stage, symptoms=symptoms,
+                       visit=session.journal_path.name if session.journal_path else "")
     vin = obd2.decode_vin([p for _, p in _obd(t, b"\x09\x02", 2.0)], t.is_can)
     snap.vin = vin or ""
     for mode, target in ((0x03, snap.stored), (0x07, snap.pending)):
         for _, payload in _obd(t, bytes([mode])):
             target += [c for c in obd2.decode_dtc_payload(payload, t.is_can) if c not in target]
     for pid in DIAG_PIDS:
-        answers = [p for _, p in _obd(t, bytes([0x01, pid]), 0.4)
-                   if len(p) >= 3 and p[0] == 0x41 and p[1] == pid]
-        if not answers:
+        replies = _pid_per_ecu(t, pid)
+        if not replies:
             continue
+        data = replies[0][1]
         if pid == 0x03:
-            snap.fuel_status = answers[0][2]
+            snap.fuel_status = data[0]
             continue
-        decoded = obd2.decode_pid(pid, answers[0][2:])
+        decoded = obd2.decode_pid(pid, data)
         if decoded is not None:
             snap.live[f"{pid:02X}"] = float(decoded[1])
     if snap.stored:                                      # стоп-кадр: условия записи кода
@@ -2328,20 +2383,18 @@ def diagnose(symptoms: str = "", stage: str = "idle", compare_with: str = "") ->
     if t.is_can:                                         # режим 06: самопроверки ЭБУ
         _mode06(t, snap)
     for _ in range(6):                                   # датчик кислорода во времени
-        answers = [p for _, p in _obd(t, b"\x01\x14", 0.4)
-                   if len(p) >= 4 and p[0] == 0x41 and p[1] == 0x14]
-        if not answers:
+        replies = _pid_per_ecu(t, 0x14)
+        if not replies:
             break
-        snap.o2_samples.append(round(answers[0][2] / 200, 3))
+        snap.o2_samples.append(round(replies[0][1][0] / 200, 3))
         session.keepalive.sleep(0.3)
     folder = session.home / "logs" / "diag"
     other = None
     if compare_with.strip():
-        path = folder / (capture_name(compare_with) + ".json")
-        if not path.is_file():
-            raise ToolError(f"снимка '{compare_with}' нет в logs/diag")
-        other = dg.Snapshot.load(path)
+        other = history.read(folder, compare_with)
+        history.same_vehicle(other, snap)
     saved = snap.save(folder)
+    session.last_snapshot = saved.stem
     before = other if other is not None and other.stage == snap.stage else None
     report = dg.analyze(snap, other if before is None else None)
     session.write_journal({"t": time.time(), "kind": "diagnose", "symptoms": symptoms, "stage": snap.stage,

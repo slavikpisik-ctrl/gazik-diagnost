@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Архив диагностик · Газик Диагност</title><link rel="icon" href="/icon.ico">
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f4f6f3;color:#172d2b;font:16px/1.5 "Segoe UI",system-ui,sans-serif}
+header{background:white;border-bottom:1px solid #d2dcd6}
+nav,main{width:min(960px,92%);margin:auto}nav{display:flex;align-items:center;gap:16px;min-height:72px;flex-wrap:wrap}
+nav img{width:220px;display:block}nav a:first-child{margin-right:auto}a{color:#006653;text-underline-offset:4px}
+h1{font-size:clamp(30px,6vw,46px);letter-spacing:-.04em;margin:26px 0 14px}h2{font-size:20px;margin:0 0 12px}
+form,section{background:white;border:1px solid #cedbd3;border-radius:12px;padding:18px 22px;margin:12px 0}
+label{display:block;font-weight:600;margin-bottom:4px}select,input,textarea,button{font:inherit;border:1px solid #a8bbb2;border-radius:7px;padding:8px 12px}
+input,select,textarea{width:100%;color:inherit;background:white}textarea{resize:vertical}button{cursor:pointer;color:#fff;background:#174c40;border-color:#174c40}
+button:disabled{opacity:.48;cursor:default}.fields{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:10px}
+.pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}.actions{display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin-top:12px}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;font:15px/1.6 Consolas,monospace;margin:0}#count{color:#53675e;margin:10px 0 0}
+@media(max-width:640px){.pair{grid-template-columns:1fr}form,section{padding:14px}nav{gap:10px}nav img{width:154px}}
+</style>
+<header><nav><a href="/monitor"><img src="/logo.svg" alt="Газик Диагност"></a><a href="/monitor">Монитор</a><a href="/">Ручная диагностика</a></nav></header>
+<main>
+  <h1>Архив диагностик</h1>
+  <form id="search"><div class="fields"><div><label for="q">Поиск по VIN, коду или жалобе</label>
+    <input type="search" id="q" placeholder="Например, P0171"></div><button>Найти</button></div>
+    <p id="count" role="status"></p></form>
+  <section><div class="pair"><div><label for="after">Снимок для просмотра</label><select id="after"></select></div>
+    <div><label for="before">С чем сравнить</label><select id="before"></select></div></div>
+    <div class="actions"><button type="button" id="view" disabled>Показать замер</button></div></section>
+  <section id="resultBox" hidden><h2>Результат</h2><pre id="result" aria-live="polite"></pre></section>
+  <section><h2>Лист для клиента</h2><label for="findings">Заключение мастера</label>
+    <textarea rows="3" id="findings"></textarea><div class="actions"><button type="button" id="report" disabled>Создать лист</button>
+    <a id="openReport" hidden target="_blank" rel="noopener">Открыть для печати</a></div></section>
+</main>
+<script>
+const byId = id => document.getElementById(id);
+const after = byId('after'), before = byId('before'), findings = byId('findings');
+const view = byId('view'), report = byId('report'), link = byId('openReport');
+let busy = false;
+function refresh() {
+  view.disabled = busy || !after.value;
+  report.disabled = busy || !after.value || !findings.value.trim();
+  view.textContent = before.value ? 'Сравнить замеры' : 'Показать замер';
+  for (const field of [after, before, findings, byId('q'), byId('search').querySelector('button')]) field.disabled = busy;
+}
+function show(text) { byId('resultBox').hidden = false; byId('result').textContent = text; }
+async function run(action) {
+  if (busy) return;
+  busy = true; refresh();
+  try { await action(); } catch (e) { show(e.message || 'Нет связи с архивом.'); }
+  finally { busy = false; refresh(); }
+}
+async function json(url, data) {
+  const response = await fetch(url, data ? {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)} : {});
+  const body = await response.json();
+  if (!response.ok) throw Error(body.text || 'Не удалось прочитать архив.');
+  return body;
+}
+function resetOutput() { byId('resultBox').hidden = true; link.hidden = true; }
+async function search() {
+  const data = await json('/api/history?q=' + encodeURIComponent(byId('q').value.trim()));
+  resetOutput(); findings.value = '';
+  const options = data.rows.map(r => new Option([r.date, '…' + (r.vin || '?'), r.stage, r.codes.join(', '), r.symptoms].filter(Boolean).join(' · '), r.name));
+  after.replaceChildren(...options);
+  before.replaceChildren(new Option('Без сравнения', ''), ...options.map(o => o.cloneNode(true)));
+  byId('count').textContent = (options.length ? 'Показано снимков: ' + options.length + ' (до 100)' : 'Снимки не найдены.')
+    + (data.skipped ? ' Не удалось прочитать файлов: ' + data.skipped : '');
+}
+byId('search').onsubmit = e => { e.preventDefault(); run(search); };
+after.onchange = () => { findings.value = ''; resetOutput(); refresh(); };
+before.onchange = () => { byId('resultBox').hidden = true; refresh(); };
+findings.oninput = () => { link.hidden = true; refresh(); };
+view.onclick = () => run(async () => show((await json('/api/history/review', {name:after.value,before:before.value})).text));
+report.onclick = () => run(async () => {
+  const file = await json('/api/history/report', {name:after.value,findings:findings.value.trim()});
+  link.href = file.url; link.hidden = false;
+});
+run(search);
+</script></html>

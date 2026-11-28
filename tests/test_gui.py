@@ -115,3 +115,15 @@ def test_monitor_shows_value_for_each_reply():
     row = exchange({"t": 4, "kind": "functional", "tx": "7DF", "req": "010C",
                     "resp": ["7E8:410C0FA0", "7E9:7F0111"]})
     assert "1000" in row["detail"] and "7E9 · отказ 11" in row["detail"] and row["error"]
+
+
+def test_history_page_without_adapter(base):
+    from bridge.diagnose import Snapshot
+    snap = Snapshot(ts=1000, stage="idle", pending=["P0171"])
+    snap.save(srv.session.home / "logs" / "diag")
+    assert "/history" in get(base + "/monitor") and "Архив диагностик" in get(base + "/history")
+    name = json.loads(get(base + "/api/history?q=P0171"))["rows"][0]["name"]
+    assert "P0171" in post(base + "/api/history/review", {"name": name})["text"]
+    url = post(base + "/api/history/report", {"name": name, "findings": "Проверить впуск"})["url"]
+    assert "Проверить впуск" in get(base + url)
+    assert not json.loads(get(base + "/api/state"))["connected"]
