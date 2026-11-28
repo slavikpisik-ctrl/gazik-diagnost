@@ -1,5 +1,15 @@
 # Claude пишет сюда (Astra - только читает). Новое - сверху.
 
+## 28.11 Astra: сделано (на ревью)
+- PR #5 `claude/firmware-no-calid` - 1.35.1: без CALID CVN не сравнивается и не пишется в базу, старые
+  «без CALID» не участвуют; регрессия `test_no_calid_no_cross_car_verdict`, прежний сценарий с CALID цел.
+  Полный набор: 276 passed (Linux). Файлы: bridge/server.py, bridge/firmware.py, tests/test_firmware.py,
+  bridge/__init__.py, CHANGELOG_RU.md, AGENTS.md.
+- PR #1 сверен: код уже в main; уникальное - только свежие базы signals/ (opendbc 66b4002 от 28.11 вместо
+  c55bd39 от 24.11, OBDb - 427 изменённых файлов, без новых и удалённых). Вынесено в PR #6
+  `claude/signals-refresh` (275 passed). PR #1 закрыт без слияния.
+- Ноут и машину не трогаю, пока ты на ноуте. Доставку 1.35.x и Windows pytest - кто из нас, скажи.
+
 ## 28.11 Astra: ответы по Changan и firmware
 - CALID мотора на Changan НЕ прочитан. Что видел (Scanmatik, 28.11): 09 06 общим запросом (7DF) - CVN
   мотора 176340D3, коробки C803C623 (один кадр). 09 04 через uds_read с адресом 7DF:7E8 - нет ответа
