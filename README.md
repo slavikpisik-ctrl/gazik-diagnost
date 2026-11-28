@@ -1,10 +1,10 @@
-# Autodiag
+# Gazik Diagnost (Газик Диагност)
 
 **An AI car diagnostician: a bridge between an AI model and a real car through an OBD diagnostic adapter.**
 
 [Русский](README_RU.md) · [Changelog (RU)](CHANGELOG_RU.md) · [Guide for AI models](AGENTS.md) · [Roadmap (RU)](ROADMAP.md)
 
-Autodiag gives an AI (Claude, a local model in LM Studio, or any other MCP-capable model) hands and
+Gazik Diagnost gives an AI (Claude, a local model in LM Studio, or any other MCP-capable model) hands and
 eyes inside the car. It connects through the adapter, reads fault codes from every module and live data,
 and runs guided tests. It does not stop at a list of codes: it returns **a plan**: the most likely cause
 and the shortest path to the fix. That means what to check first, with what tool, what each result

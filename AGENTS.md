@@ -1,6 +1,6 @@
 # Газик Диагност - инструкция для ИИ (любой модели)
 
-**In English, briefly:** Autodiag is an MCP server (Model Context Protocol) that connects an AI
+**In English, briefly:** Gazik Diagnost is an MCP server (Model Context Protocol) that connects an AI
 to a real car through an OBD diagnostic adapter (ELM327, J2534 such as Scanmatik) or a simulator.
 Connect it as an MCP server (stdio command or local HTTP, see below), call the tool `guide` first,
 then follow the work order. Talk to the human in Russian, briefly. Never invent command bytes;

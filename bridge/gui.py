@@ -174,7 +174,7 @@ APP = App()
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "Autodiag"
+    server_version = "GazikDiagnost"
 
     def log_message(self, fmt: str, *args) -> None:      # тишина в консоли
         pass
