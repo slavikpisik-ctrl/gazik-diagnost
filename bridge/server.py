@@ -3960,9 +3960,10 @@ def firmware(brand: str = "", module: str = "engine") -> str:
     if calids and cvns and vin:
         before = fw.remember(session.home, make or folder or "?", m.key, "+".join(calids), "+".join(cvns), vin)
         verdict += fw.verdict(before, "+".join(cvns), vin)
-    elif cvns and not calids and vin:
-        before = fw.remember(session.home, make or folder or "?", m.key, "без CALID", "+".join(cvns), vin)
-        verdict += fw.verdict(before, "+".join(cvns), vin)
+    elif cvns and not calids:
+        # без номера калибровки не с чем сравнивать: CVN разных калибровок и должны отличаться
+        verdict.append(f"Блок не отдал номер калибровки (CALID) - контрольную сумму {'+'.join(cvns)} сравнить "
+                       "с другими машинами нельзя (разные калибровки дают разные суммы). В базу не пишу.")
     note = fw.reflash_note(values) or fw.factory_only(values)
     if note:
         verdict.append(note)

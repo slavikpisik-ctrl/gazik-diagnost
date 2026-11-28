@@ -77,3 +77,24 @@ def test_cleared_per_block_and_live_prefers_engine(s):
     assert "мотор - 48 408 км назад" in out and "коробка - 44 175 км назад" in out, out
     live = s.obd_live("31")
     assert "48408" in live and "коробка: 44175" in live, live
+
+
+def test_no_calid_no_cross_car_verdict(s, home):
+    """Без CALID две машины с разными CVN не сравниваются (раньше - ложное «правили»)."""
+    import json
+    s.connect("sim")
+    s.obd_scan()
+    car = s.session.transport.car
+    car.ecu("engine").calid = None
+    out1 = s.firmware()
+    assert "сравнить" in out1 and "ВНИМАНИЕ" not in out1, out1
+    car.ecu("engine").cvn = b"\x99\x99\x99\x99"
+    s.session.vin = "XSIMCAR0000000002"
+    out2 = s.firmware()
+    assert "ВНИМАНИЕ" not in out2 and "правили" not in out2.split("Вывод:")[1].split("Помни")[0], out2
+    base = home / "learned" / "firmware.json"
+    assert not base.exists() or "без CALID" not in base.read_text("utf-8")
+    # старые записи «без CALID» в базе не участвуют
+    base.parent.mkdir(parents=True, exist_ok=True)
+    base.write_text(json.dumps({"?|engine|без CALID": [{"cvn": "11111111", "car": "x", "t": "2026-11-28"}]}), "utf-8")
+    assert "ВНИМАНИЕ" not in s.firmware()

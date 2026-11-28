@@ -205,6 +205,8 @@ def _load(home: Path) -> Dict[str, list]:
 def remember(home: Path, make: str, module: str, calid: str, cvn: str, vin: str) -> List[dict]:
     """Записать пару CALID/CVN этой машины. Вернуть, что было в базе до неё (по этому CALID)."""
     key = f"{make}|{module}|{calid}"
+    if not calid.strip() or "без calid" in calid.lower():
+        return []                          # без CALID не сравниваем (и старые такие записи не участвуют)
     data = _load(home)
     before = list(data.get(key, []))
     entry = {"cvn": cvn, "car": car_id(vin) if vin else "", "model": (vin or "")[:8],
