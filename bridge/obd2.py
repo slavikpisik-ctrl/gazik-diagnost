@@ -247,7 +247,7 @@ WMI_BRANDS: List[Tuple[str, str, str]] = [
     ("Y7C", "Great Wall (KrASZ)", "china"),
     ("LVV", "Chery", "china"), ("LVM", "Chery Commercial", "china"),
     ("L6T", "Geely", "china"), ("LB3", "Geely", "china"), ("Y4K", "Geely (BelGee, Беларусь)", "china"),
-    ("LS5", "Changan", "china"),
+    ("LS5", "Changan", "changan"),
     ("LC0", "BYD", "china"), ("LA9", "BYD", "china"), ("LGX", "BYD", "china"), ("LPE", "BYD", "china"),
     ("LFP", "FAW", "china"), ("LJ1", "JAC", "china"), ("LGJ", "Dongfeng Fengshen", "china"),
     ("LFV", "FAW-Volkswagen", "vag"), ("LFM", "FAW Toyota", "toyota"), ("LTV", "FAW Toyota", "toyota"),

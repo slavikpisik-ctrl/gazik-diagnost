@@ -37,6 +37,7 @@ BRAND_TITLES = {
     "lada": "Lada (кроме Largus)",
     "ford": "Ford", "mazda": "Mazda", "nissan": "Nissan / Infiniti", "psa": "Peugeot / Citroen / DS", "honda": "Honda / Acura",
     "china": "Китайские: Haval, Chery, Geely, Changan, BYD...",
+    "changan": "Changan",
     "sim": "Эмулятор",
 }
 SIM_CHOICES = [

@@ -243,6 +243,8 @@ def test_missing_dll_found_and_retried(tmp_path, monkeypatch):
 
 
 def test_missing_dll_absent_says_reinstall(tmp_path, monkeypatch):
+    for env in ("ProgramFiles(x86)", "ProgramFiles", "ProgramData", "ProgramW6432"):
+        monkeypatch.delenv(env, raising=False)     # на ноуте со Scanmatik настоящая DLL нашлась бы там
     loader = tmp_path / "Vendor" / "x.dll"
     loader.parent.mkdir()
     loader.write_bytes(b"MZ")

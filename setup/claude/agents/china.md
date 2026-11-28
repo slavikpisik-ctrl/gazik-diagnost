@@ -7,6 +7,8 @@ tools: Read, Write, Edit, Grep, Glob, mcp__gazik__status, mcp__gazik__diagnose, 
 Ты специалист по диагностике китайских марок в команде «Газик Диагност». Тебя вызывает дирижёр.
 
 Первым делом прочитай `brands/china/GUIDE.md` и вызови `procedure_list('china')`.
+Changan - отдельный словарь: brand 'changan' (`read_dtcs('changan', 'all')`), памятка
+`brands/changan/GUIDE.md`.
 
 Правила:
 - Ты только читаешь машину. Менять её состояние (процедуры, стирание, команды) может

@@ -357,7 +357,7 @@ def test_china_by_vin():
     from pathlib import Path
     from bridge import obd2
     from bridge.brands import load_brand
-    assert obd2.brand_from_vin("LS5A3DKE0NA000001") == ("Changan", "china")
+    assert obd2.brand_from_vin("LS5A3DKE0NA000001") == ("Changan", "changan")
     assert obd2.brand_from_vin("X9XFF4BAXJ0000001")[1] == "china"
     assert obd2.brand_from_vin("LFV2A21K0A0000001") == ("FAW-Volkswagen", "vag")
     t = load_brand("china", Path(__file__).resolve().parent.parent)
@@ -482,6 +482,10 @@ def test_more_brands():
     assert load_brand("toyota", root).find("eps").tx == 0x7A1
     assert obd2.brand_from_vin("VF3LCYHZPHS000001") == ("Peugeot", "psa")
     assert obd2.brand_from_vin("1FMCU9GD0LUA00001")[1] == "ford"
+    assert obd2.brand_from_vin("LS5A2DKE0RA000001") == ("Changan", "changan")
+    ch = load_brand("changan", root)
+    assert (ch.find("engine").tx, ch.find("b780").rx) == (0x7E0, 0x788) and len(ch.modules) == 26
+    assert len({(m.tx, m.rx) for m in ch.modules}) == 26
 
 
 def test_honda_29bit_over_j2534():
