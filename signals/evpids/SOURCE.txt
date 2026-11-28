@@ -1,0 +1,1 @@
+https://github.com/iternio/ev-obd-pids commit 1cb4f34b1d50208d99de5a0d019667a5340f9f25 (2026-10-17): Apache-2.0; конвертер в формат моста - только запросы 21/22 с указанным блоком
