@@ -226,17 +226,20 @@ def verdict(before: List[dict], cvn: str, vin: str) -> List[str]:
     """Сравнить CVN с прошлыми такими же калибровками из базы мастерской."""
     me = car_id(vin) if vin else ""
     lines: List[str] = []
-    mine = [r for r in before if me and r.get("car") == me]
-    if any(r.get("cvn") != cvn for r in mine):
-        old = next(r for r in reversed(mine) if r.get("cvn") != cvn)
-        lines.append(f"ВНИМАНИЕ: на этой же машине {old.get('t', '')} контрольная сумма была {old['cvn']}, "
-                     f"сейчас {cvn} - блок перешивали между визитами.")
+    # remember добавляет последнее наблюдение в конец, даже если CVN уже встречался.
+    previous = next((r for r in reversed(before) if me and r.get("car") == me and r.get("cvn")), None)
+    if previous:
+        if previous["cvn"] == cvn:
+            lines.append("Контрольная сумма совпадает с последним чтением этой калибровки на этой машине.")
+        else:
+            lines.append(f"ВНИМАНИЕ: на этой же машине при последнем чтении этой калибровки "
+                         f"({previous.get('t', '')}) CVN был {previous['cvn']}, сейчас {cvn}.")
     others = [r for r in before if not (me and r.get("car") == me)]
     by_car: Dict[str, str] = {}
     for r in others:                       # одна машина - один голос (последний CVN)
         by_car[r.get("car") or f"?{len(by_car)}"] = r.get("cvn", "")
     if not by_car:
-        if not mine:
+        if previous is None:
             lines.append("Такую калибровку в базе мастерской вижу впервые - записал. Вывод будет, когда "
                          "приедет такая же машина: совпадёт CVN - заводская, нет - одну из прошивок правили.")
         return lines

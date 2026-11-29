@@ -46,7 +46,7 @@ def test_verdict_against_workshop_base(tmp_path):
     before = fw.remember(tmp_path, "Changan", "engine", "CAL1", "BBBB0002", c)
     assert "ВНИМАНИЕ" in " ".join(fw.verdict(before, "BBBB0002", c))
     before = fw.remember(tmp_path, "Changan", "engine", "CAL1", "CCCC0003", a)      # та же машина, другая сумма
-    assert "между визитами" in " ".join(fw.verdict(before, "CCCC0003", a))
+    assert "CVN был AAAA0001, сейчас CCCC0003" in " ".join(fw.verdict(before, "CCCC0003", a))
     assert a not in (tmp_path / "learned" / "firmware.json").read_text("utf-8")   # VIN в файл не пишем
 
 
@@ -98,3 +98,18 @@ def test_no_calid_no_cross_car_verdict(s, home):
     base.parent.mkdir(parents=True, exist_ok=True)
     base.write_text(json.dumps({"?|engine|без CALID": [{"cvn": "11111111", "car": "x", "t": "2026-11-28"}]}), "utf-8")
     assert "ВНИМАНИЕ" not in s.firmware()
+
+
+def test_firmware_compares_with_last_reading_of_same_car(s):
+    s.connect("sim")
+    s.obd_scan()
+    engine = s.session.transport.car.ecu("engine")
+    initial = engine.cvn
+    changed = bytes.fromhex("99999999")
+    for cvn, expect_change in [(initial, False), (changed, True), (changed, False),
+                               (initial, True), (initial, False)]:
+        engine.cvn = cvn
+        out = s.firmware()
+        assert ("ВНИМАНИЕ: на этой же машине" in out) == expect_change, out
+        if not expect_change and "впервые" not in out:
+            assert "совпадает с последним чтением" in out, out
