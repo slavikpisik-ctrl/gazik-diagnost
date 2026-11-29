@@ -259,25 +259,19 @@ def verdict(before: List[dict], cvn: str, vin: str) -> List[str]:
     return lines
 
 
-def reflash_note(values: Dict[int, bytes]) -> Optional[str]:
-    """Отметка прошивки заметно позже изготовления блока - блок перешивали (дилер или тюнинг)."""
+def programming_note(values: Dict[int, bytes]) -> Optional[str]:
+    """Сопоставить дату последней прошивки с датой изготовления блока."""
     made = made_date(values)
     flashed, coded = programmed(values)
     if made is None or flashed is None:
         return None
+    if flashed < made:
+        return (f"Дата прошивки {flashed:%d.%m.%Y} раньше даты изготовления блока {made:%d.%m.%Y}. "
+                "По этим датам историю прошивки установить нельзя. Сверьте даты со сканером марки.")
     if (flashed - made).days > REFLASH_DAYS:
         who = " сканером с кодом (см. отметку)" if coded else ""
         return (f"Блок перешивали после изготовления{who}: сделан {made:%d.%m.%Y}, прошит {flashed:%d.%m.%Y}. "
                 "Это может быть и дилерское обновление.")
-    return None
-
-
-def factory_only(values: Dict[int, bytes]) -> Optional[str]:
-    """Последняя отметка прошивки - заводская (рядом с датой изготовления): через диагностику не шили."""
-    made = made_date(values)
-    flashed, coded = programmed(values)
-    if made is None or flashed is None or (flashed - made).days > REFLASH_DAYS:
-        return None
     return (f"Признаков перепрошивки через диагностику нет: последняя отметка прошивки - заводская, "
             f"{flashed:%d.%m.%Y} (блок сделан {made:%d.%m.%Y}){'' if coded else ', код сканера пустой'}. "
             "Дилер или тюнер по OBD обычно эту отметку обновляют.")
