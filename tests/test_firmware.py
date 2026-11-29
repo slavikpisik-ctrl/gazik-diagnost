@@ -27,14 +27,13 @@ def test_changan_dates_and_factory_mark():
     assert fw.made_date(v) == date(2024, 2, 16)
     assert fw.programmed(v) == (date(2024, 2, 23), False)
     assert fw.show(0xF184, v[0xF184], fw.made_date(v)) == "23.02.2024, код сканера пустой"
-    assert "заводская" in fw.factory_only(v) and fw.reflash_note(v) is None
+    assert "заводская" in fw.programming_note(v)
 
 
 def test_reflash_seen():
     v = {0xF18B: bytes.fromhex("20230105"), 0xF199: bytes.fromhex("20240610"), 0xF198: b"DLR4711\0"}
-    note = fw.reflash_note(v)
+    note = fw.programming_note(v)
     assert note and "перешивали" in note and "10.06.2024" in note
-    assert fw.factory_only(v) is None
 
 
 def test_verdict_against_workshop_base(tmp_path):
@@ -113,3 +112,14 @@ def test_firmware_compares_with_last_reading_of_same_car(s):
         assert ("ВНИМАНИЕ: на этой же машине" in out) == expect_change, out
         if not expect_change and "впервые" not in out:
             assert "совпадает с последним чтением" in out, out
+
+
+@pytest.mark.parametrize("did,raw", [(0xF199, "20231101"), (0xF184, "170B0100000000")])
+def test_firmware_reports_programming_before_manufacture(s, did, raw):
+    s.connect("sim")
+    engine = s.session.transport.car.ecu("engine")
+    engine.dids[did] = bytes.fromhex(raw)
+    out = s.firmware()
+    assert "01.11.2023 раньше даты изготовления блока 02.11.2023" in out, out
+    assert "последняя отметка прошивки - заводская" not in out
+    assert "Блок перешивали после изготовления" not in out
