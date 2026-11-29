@@ -3369,8 +3369,9 @@ def signals_read(make: str, model: str = "", year: int = 0, query: str = "", lim
     """Прочитать у машины параметры из базы сигналов (OBDb): мост сам шлёт нужные запросы
     чтения (22 DID / 21 LID / 01 PID) нужным блокам и расшифровывает ответы по базе.
     Те же make / model / year / query, что в signals_find; limit - сколько запросов (до 60);
-    rounds > 1 - несколько кругов и запись в CSV (до 30). Только чтение. Что блок не поддержал,
-    мост запоминает для этого VIN и в следующий раз не спрашивает - быстрее с каждым разом."""
+    rounds > 1 - несколько кругов и запись в CSV (до 30). Только чтение. Для адресного опроса мост учитывает
+    историю поддержки по VIN. При общем запросе выбирает ответ блока из каталога;
+    для стандартного PID без указанного блока предпочитает двигатель."""
     import csv
     import datetime as dt
     from . import experience
@@ -3380,7 +3381,7 @@ def signals_read(make: str, model: str = "", year: int = 0, query: str = "", lim
         raise ToolError("база сигналов читается по CAN; на K-line / TP2.0 - uds_read адресом блока")
     cmds, used = _signal_cmds(make, model, year, query)
     known = experience.support(session.home, session.vin)
-    cmds = [c for c in cmds if not c.eax and known.get(c.key, True)]
+    cmds = [c for c in cmds if not c.eax and (c.hdr.upper() == "7DF" or known.get(c.key, True))]
     cmds = cmds[:max(1, min(int(limit), 60))]
     if not cmds:
         return "Нечего читать: по запросу ничего нет (или блоки этой машины в прошлый раз на это не отвечали)."
@@ -3392,27 +3393,34 @@ def signals_read(make: str, model: str = "", year: int = 0, query: str = "", lim
     for r in range(rounds):
         row: Dict[str, object] = {"время, с": round(time.monotonic() - started, 2)}
         for c in cmds:
-            if support.get(c.key) is False:
+            if support.get(c.key) is False and c.hdr.upper() != "7DF":
                 continue
             tx = int(c.hdr, 16)
             rx = int(c.rax, 16) if c.rax else (tx + 8 if tx <= 0x7FF else None)
+            req = c.request
+            echo = bytes([req[0] + 0x40]) + req[1:]
             try:
-                if c.hdr.upper() == "7DF":
-                    answers = [p for _, p in _obd(t, c.request, 0.5)]
-                    resp = answers[0] if answers else None
+                if tx == obd2.FUNCTIONAL_ID:
+                    answers = _obd(t, req, 0.5)
+                    if not c.rax and req[0] == 0x01:
+                        answers = sorted(answers, key=lambda pair: pair[0] != 0x7E8)
+                    resp = next((p for addr, p in answers if (not c.rax or addr == rx)
+                                 and p.startswith(echo)), None)
                 else:
-                    resp = t.request(tx, rx, c.request, 1.0)
+                    resp = t.request(tx, rx, req, 1.0)
             except (NoResponse, TransportError):
                 resp = None
-            ok = bool(resp) and resp[0] == (c.request[0] + 0x40) and resp[1:c.echo_len()] == c.request[1:]
-            support[c.key] = ok
+            ok = bool(resp and resp.startswith(echo))
+            support[c.key] = ok or support.get(c.key, False)
             if not ok:
                 continue
             for sid, val in sd.decode(c, resp).items():
                 last[sid] = val
                 row[f"{val[0]}" + (f", {sd.unit_ru(val[2])}" if sd.unit_ru(val[2]) else "")] = val[1]
         table.append(row)
-    experience.remember_support(session.home, session.vin, support)
+    # Молчание на широковещательный запрос не устанавливает отсутствие поддержки.
+    experience.remember_support(session.home, session.vin,
+                                {k: v for k, v in support.items() if v or not k.upper().startswith("7DF.")})
     good = sum(1 for v in support.values() if v)
     lines = [f"База {', '.join(used)}: блоки ответили на {good} запросов из {len(support)}."]
     for sid, (name, val, unit) in list(last.items())[:80]:
@@ -3434,7 +3442,7 @@ def signals_read(make: str, model: str = "", year: int = 0, query: str = "", lim
     if good == 0:
         lines.append("Ни один блок не ответил: не та модель / год в базе, или блоки за шлюзом.")
     if session.vin:
-        lines.append("Что не поддержано - запомнено для этого VIN.")
+        lines.append("Поддержка сохранена для этого VIN. Мост повторит общие запросы, на которые блок промолчал.")
     session.write_journal({"t": time.time(), "kind": "signals_read", "repos": used, "ok": good, "asked": len(support)})
     return "\n".join(lines)
 

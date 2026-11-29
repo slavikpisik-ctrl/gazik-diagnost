@@ -75,3 +75,30 @@ def test_dbc_decode_intel_and_motorola(tmp_path):
     rpm, temp = msgs[832].signals
     assert rpm.value(data) == 800 and temp.value(data) == 90
     assert sd.dbc_for(ROOT, "hyundai-kia")
+
+
+def test_functional_reply_uses_catalogue_ecu_and_recovers_after_silence(s, home):
+    from bridge.transports.sim import SimEcu
+    from bridge import experience
+
+    cmds = [{"hdr": "7DF", "rax": "7E9", "cmd": {"01": "31"},
+             "signals": [{"id": "DIST", "name": "Distance", "fmt": {"len": 16}}]}]
+    cmds.append({"hdr": "7DF", "cmd": {"01": "31"},
+                 "signals": [{"id": "ENGINE_DIST", "name": "Engine distance", "fmt": {"len": 16}}]})
+    catalogue = home / "signals/obdb/Bench.json"
+    catalogue.write_text(json.dumps({"default": {"commands": cmds}}))
+    s.connect("sim")
+    s.obd_scan()
+    engine = s.session.transport.car.ecu("engine")
+    engine.obd_pids[0x31] = bytes.fromhex("BD18")
+    key = "7DF.7E9.0131"
+    experience.remember_support(home, s.session.vin, {key: False})
+    assert "Distance:" not in s.signals_read("Bench")
+    gearbox = SimEcu("gearbox", 0x7E1, 0x7E9, obd=True, obd_pids={0x31: bytes.fromhex("AC8F")})
+    s.session.transport.car.ecus.append(gearbox)
+    out = s.signals_read("Bench")
+    assert "Distance: 44175" in out
+    s.session.transport.car.ecus.remove(gearbox)
+    s.session.transport.car.ecus.insert(0, gearbox)
+    assert "Engine distance: 48408" in s.signals_read("Bench")
+    assert experience.support(home, s.session.vin)[key] is True
