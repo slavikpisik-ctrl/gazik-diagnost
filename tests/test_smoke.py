@@ -684,3 +684,34 @@ def test_find_modules_low_range_guard(s):
     assert "Опрошено адресов: 32" in s.find_modules("gm", "240", "25F", low_ok=True)
     assert obd2.brand_from_vin("WDF4476031000001X")[1] == "mercedes"
     assert "Ответили блоков: 0" in s.read_dtcs("mercedes", "all")   # пустой словарь не ломает
+
+
+def test_uds_read_waits_for_requested_identifier(s, monkeypatch):
+    s.connect("sim")
+    engine = s.session.transport.car.ecu("engine")
+    handle = engine.handle
+
+    def delayed_reply(req, functional):
+        replies = handle(req, functional)
+        if req == bytes.fromhex("22 F1 89"):
+            return [bytes.fromhex("62 F1 88") + b"OLD"] + replies
+        return replies
+
+    monkeypatch.setattr(engine, "handle", delayed_reply)
+    out = s.uds_read("sim", "engine", "22 F1 89")
+    assert "62 F1 89" in out and "0042" in out and "OLD" not in out, out
+
+
+def test_uds_response_matches_single_did_and_negative_service():
+    from bridge.uds import is_response_to, parse_response
+
+    request = bytes.fromhex("22 F1 89")
+    for raw in ("62 F1 88 01", "62 F1", "7F 21 31", "7F 22"):
+        response = bytes.fromhex(raw)
+        assert not is_response_to(request, response)
+        result = parse_response(request, response)
+        assert not result.ok and result.nrc is None
+        assert "не соответствует запросу" in result.describe()
+    refusal = bytes.fromhex("7F 22 31")
+    assert is_response_to(request, refusal)
+    assert parse_response(request, refusal).nrc == 0x31
