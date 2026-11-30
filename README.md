@@ -23,7 +23,8 @@ The user interface and the AI's answers are in Russian.
 **Diagnostic archive.** From the monitor, open Archive to find a visit by VIN, trouble code, or complaint. Read the saved measurements, compare two snapshots of the same vehicle, and print a client report. The same workflow is available to AI clients through `snapshot_list`, `snapshot_review`, and `report(snapshot=...)`, including when disconnected.
 
 - **Any make, OBD-II:** VIN, fault codes, freeze frame, live data, monitor readiness, on-board test
-  results (mode 06), calibration IDs (CALID/CVN).
+  results (mode 06), calibration IDs (CALID) and verification numbers (CVN). The firmware tool compares each pair
+  with verified values for the same module in the brand dictionary. See `brands/sim/firmware.json` for the format.
 - **Make-specific modules:** module dictionaries and per-make agents for:
   - VW/Skoda/Audi/Seat (UDS and legacy TP2.0), Hyundai/Kia, BMW/MINI (F and E series);
   - Toyota/Lexus, Renault, Lada, Ford, Mazda, Nissan, Honda, PSA, Mercedes, GM, Chrysler/Jeep,

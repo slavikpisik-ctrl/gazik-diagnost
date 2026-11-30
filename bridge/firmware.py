@@ -7,14 +7,13 @@
 - UDS DID F180-F199 (ISO 14229-1): версии и номера ПО, отпечатки прошивки, дата прошивки,
   код мастерской / сканера, который шил последним, дата изготовления блока.
 
-Заводской справочник CVN производители не публикуют. Поэтому «правили» мост говорит только по
-расхождению с такими же машинами из базы мастерской: CALID тот же, CVN другой. Тюнер может
-подделать и ответ CVN - это сильный довод, но не приговор; точно - сверка у дилера.
+CVN сверяем с эталонами для того же блока и CALID из словаря марки и с наблюдениями мастерской.
 """
 from __future__ import annotations
 
 import hashlib
 import json
+import re
 import time
 from collections import Counter
 from datetime import date, timedelta
@@ -41,41 +40,32 @@ DATE_DIDS = {0xF199, 0xF18B}
 REFLASH_DAYS = 60          # прошивка позже изготовления блока больше чем на столько - перешивали
 
 
+def _mode09_data(payloads: Sequence[bytes], pid: int, width: int, is_can: bool) -> bytes:
+    rows = [p for p in payloads if len(p) >= 3 and p[:2] == bytes([0x49, pid])]
+    if not rows:
+        return b""
+    if is_can:
+        row = rows[0]
+        return row[3:] if len(rows) == 1 and len(row) == 3 + row[2] * width else b""
+    # На старом OBD каждый фрагмент несёт свой номер и четыре байта данных.
+    rows.sort(key=lambda p: p[2])
+    if any(len(p) != 7 or p[2] != i for i, p in enumerate(rows, 1)):
+        return b""
+    data = b"".join(p[3:] for p in rows)
+    return data if len(data) % width == 0 else b""
+
+
 def parse_calids(payloads: Sequence[bytes], is_can: bool = True) -> List[str]:
-    """Ответы на 09 04 -> номера калибровок (по 16 знаков)."""
-    data = bytearray()
-    out: List[str] = []
-    for p in payloads:
-        if len(p) < 3 or p[0] != 0x49 or p[1] != 0x04:
-            continue
-        if is_can:                          # 49 04 <сколько> <по 16 байт>
-            out.extend(_chunks_text(p[3:], 16))
-        else:                               # K-line: строки по 4 байта, номер строки в p[2]
-            data.extend(p[3:])
-    if data:
-        out.extend(_chunks_text(bytes(data), 16))
-    return out
+    """Полный набор CALID: пустая позиция лишает остальные надёжной привязки к CVN."""
+    data = _mode09_data(payloads, 0x04, 16, is_can)
+    ids = [_text(data[i:i + 16].strip(b"\x00 \xff")) for i in range(0, len(data), 16)]
+    return ids if all(ids) else []
 
 
 def parse_cvns(payloads: Sequence[bytes], is_can: bool = True) -> List[str]:
     """Ответы на 09 06 -> контрольные суммы (по 4 байта, hex)."""
-    data = bytearray()
-    for p in payloads:
-        if len(p) < 3 or p[0] != 0x49 or p[1] != 0x06:
-            continue
-        data.extend(p[3:])
-        if is_can:
-            break
-    return [bytes(data[i:i + 4]).hex().upper() for i in range(0, len(data) - 3, 4)]
-
-
-def _chunks_text(raw: bytes, size: int) -> List[str]:
-    out = []
-    for i in range(0, len(raw), size):
-        text = bytes(b for b in raw[i:i + size] if 0x20 <= b < 0x7F).decode("ascii").strip()
-        if text:
-            out.append(text)
-    return out
+    data = _mode09_data(payloads, 0x06, 4, is_can)
+    return [data[i:i + 4].hex().upper() for i in range(0, len(data), 4)]
 
 
 def bcd_date(raw: bytes) -> Optional[date]:
@@ -181,6 +171,45 @@ def programmed(values: Dict[int, bytes]) -> Tuple[Optional[date], bool]:
     return best, coded
 
 
+def reference_notes(path: Path, module: str, calids: List[str], cvns: List[str],
+                    values: Dict[int, bytes]) -> List[str]:
+    """Сверить пары из одного ответа блока со словарём марки, не пополняя его автоматически."""
+    if not calids or len(calids) != len(cvns):
+        return []
+    invalid = ["Не удалось проверить словарь эталонов марки. Проверьте файл firmware.json."]
+    try:
+        catalog = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        catalog = {}
+    except (OSError, ValueError):
+        return invalid
+    if not isinstance(catalog, dict) or not isinstance(catalog.get(module, {}), dict):
+        return invalid
+    references = catalog.get(module, {})
+    made = made_date(values)
+    flashed, coded = programmed(values)
+    factory_mark = made and flashed and 0 <= (flashed - made).days <= REFLASH_DAYS and not coded
+    notes = []
+    for calid, cvn in zip(calids, cvns):
+        if calid not in references:
+            if factory_mark:
+                notes.append(f"После независимой сверки заводского CVN можно добавить в словарь "
+                             f"марки: блок {module}, CALID {calid}, CVN {cvn}.")
+            continue
+        known = references[calid]
+        if not isinstance(known, list) or not known or not all(
+            isinstance(v, str) and re.fullmatch(r"[0-9a-fA-F]{8}", v) for v in known
+        ):
+            return invalid
+        sums = sorted({v.upper() for v in known})
+        if cvn in sums:
+            notes.append(f"CALID {calid}: CVN {cvn} совпадает с эталоном марки.")
+        else:
+            notes.append(f"CALID {calid}: CVN {cvn} отличается от эталона марки "
+                         f"({', '.join(sums)}). Сверьте версию ПО и CVN по данным производителя.")
+    return notes
+
+
 # --- база мастерской: какие CVN видели у такой калибровки ------------------------------------
 def base_path(home: Path) -> Path:
     return home / "learned" / "firmware.json"
@@ -240,22 +269,20 @@ def verdict(before: List[dict], cvn: str, vin: str) -> List[str]:
         by_car[r.get("car") or f"?{len(by_car)}"] = r.get("cvn", "")
     if not by_car:
         if previous is None:
-            lines.append("Такую калибровку в базе мастерской вижу впервые - записал. Вывод будет, когда "
-                         "приедет такая же машина: совпадёт CVN - заводская, нет - одну из прошивок правили.")
+            lines.append("Такую калибровку в базе мастерской вижу впервые - записал.")
         return lines
     votes = Counter(by_car.values())
     same = votes.get(cvn, 0)
     top, top_n = votes.most_common(1)[0]
     if same and same >= top_n:
         lines.append(f"Контрольная сумма совпала с такими же машинами из базы ({same} из {len(by_car)}): "
-                     "признаков правки нет.")
+                     "по наблюдениям мастерской признаков правки нет.")
     elif same:
         lines.append(f"Контрольная сумма совпала только с {same} из {len(by_car)} таких же машин, у большинства "
-                     f"({top_n}) - {top}. Похоже, правили (или эта версия - редкая заводская).")
+                     f"({top_n}) - {top}. Сверьте допустимые CVN для этой версии ПО.")
     else:
         lines.append(f"ВНИМАНИЕ: у такой же калибровки на других машинах базы контрольная сумма другая "
-                     f"({', '.join(sorted(votes))}) - одну из прошивок правили. Чью - решит третья такая же "
-                     "машина или сверка у дилера.")
+                     f"({', '.join(sorted(votes))}). Уточните допустимые CVN для этой версии ПО у производителя.")
     return lines
 
 

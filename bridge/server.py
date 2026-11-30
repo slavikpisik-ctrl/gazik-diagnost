@@ -3998,8 +3998,7 @@ def firmware(brand: str = "", module: str = "engine") -> str:
     Читает номер калибровки и её контрольную сумму (OBD режим 09: CALID и CVN - сумму блок
     считает сам по своей калибровке), версии и номера ПО, отметки прошивки и даты (UDS F180-F199:
     когда шили, каким сканером), и когда последний раз стирали ошибки этого блока.
-    CVN сравнивает с такими же машинами из базы мастерской: тот же CALID, а сумма другая - правили.
-    Заводского справочника CVN нет: первый раз мост только запоминает.
+    Сверяет CVN с эталонами того же блока и CALID в словаре марки и с наблюдениями мастерской.
     brand: словарь марки (пусто - по VIN). module: блок, по умолчанию мотор ('gearbox' - коробка).
     """
     from . import firmware as fw
@@ -4015,7 +4014,8 @@ def firmware(brand: str = "", module: str = "engine") -> str:
     folder = brand.strip().lower() or folder
     key = module.strip().lower()
     m: Optional[Module] = None
-    if folder and folder in available_brands(session.home):
+    known_brand = folder in available_brands(session.home)
+    if known_brand:
         table = session.table(folder)
         table.apply(t)
         try:
@@ -4035,10 +4035,16 @@ def firmware(brand: str = "", module: str = "engine") -> str:
     cvns: List[str] = []
     obd_rx = (0x7E8 <= m.rx <= 0x7EF) if t.is_can else m.key == "engine"
     if obd_rx:
-        def mine(rows):
-            return [p for cid, p in rows if not t.is_can or cid == m.rx]
-        calids = fw.parse_calids(mine(_obd(t, b"\x09\x04", 2.0)), t.is_can)
-        cvns = fw.parse_cvns(mine(_obd(t, b"\x09\x06", 4.0)), t.is_can)
+        id_rows = _obd(t, b"\x09\x04", 2.0)
+        sum_rows = _obd(t, b"\x09\x06", 4.0)
+        sources = {cid for cid, p in id_rows + sum_rows if p[:2] in (b"\x49\x04", b"\x49\x06")}
+        # На старом OBD адреса отличаются от CAN. Нельзя соединить CALID и CVN разных блоков.
+        if t.is_can or len(sources) == 1:
+            source = m.rx if t.is_can else next(iter(sources))
+            calids = fw.parse_calids([p for cid, p in id_rows if cid == source], t.is_can)
+            cvns = fw.parse_cvns([p for cid, p in sum_rows if cid == source], t.is_can)
+        elif sources:
+            lines.append("  На запросы калибровки ответили несколько блоков. Определить мотор по адресу не удалось.")
         lines.append("  Номер калибровки (CALID): " + (", ".join(calids) or "не отдаёт"))
         lines.append("  Контрольная сумма калибровки (CVN): " + (", ".join(cvns) or "не отдаёт"))
         per = {cid: d for cid, d in _pid_per_ecu(t, 0x31, 1.0)}
@@ -4071,7 +4077,12 @@ def firmware(brand: str = "", module: str = "engine") -> str:
             lines.append("  Версии и отметки прошивки (UDS F180-F199) блок не отдаёт.")
     # --- вывод
     verdict: List[str] = []
-    if calids and cvns and vin:
+    if known_brand:
+        path = session.home / "brands" / folder / "firmware.json"
+        verdict += fw.reference_notes(path, m.key, calids, cvns, values)
+    if calids and cvns and len(calids) != len(cvns):
+        verdict.append("Количество CALID и CVN различается. Сопоставить калибровки и суммы нельзя.")
+    elif calids and cvns and vin:
         before = fw.remember(session.home, make or folder or "?", m.key, "+".join(calids), "+".join(cvns), vin)
         verdict += fw.verdict(before, "+".join(cvns), vin)
     elif cvns and not calids:
