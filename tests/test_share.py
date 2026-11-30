@@ -55,3 +55,44 @@ def test_merge_shared(home, monkeypatch):
     assert (learned / "shared" / "epb_open.json").is_file()
     assert not (learned / "epb_open.json").exists()                  # процедура - только на проверку
     assert json.loads((learned / "support_stats.json").read_text())["7C6.7CE.22B002"] == [2, 2]
+
+
+@pytest.mark.parametrize("stored", [{"enabled": "false"}, {"enabled": 1}, [], {}])
+def test_invalid_consent_never_enables_sharing(s, home, stored):
+    path = share.folder(home) / "consent.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(stored), encoding="utf-8")
+    assert share.consent(home) is None
+    assert "не согласился" in s.share(send=True)
+    assert not (path.parent / "outbox").exists()
+
+
+def test_disconnect_honours_withdrawal_before_dispatch(s, home, monkeypatch):
+    import threading
+
+    s.connect("sim")
+    s.share(consent="да")
+    workers = []
+    with monkeypatch.context() as patch:
+        patch.setattr(threading.Thread, "start", lambda worker: workers.append(worker))
+        s.disconnect()
+    assert len(workers) == 1
+    s.share(consent="нет")
+    monkeypatch.setenv("GAZIK_SHARE_URL", "https://example.invalid/share")
+    monkeypatch.setattr(share.urllib.request, "urlopen", lambda *a, **kw: pytest.fail("unexpected POST"))
+    workers[0].run()
+    assert not (share.folder(home) / "outbox").exists()
+    assert not (share.folder(home) / "last_sent.json").exists()
+
+
+def test_withdrawal_during_network_failure_skips_outbox(home, monkeypatch):
+    share.set_consent(home, True)
+    monkeypatch.setenv("GAZIK_SHARE_URL", "https://example.invalid/share")
+
+    def network_failure(request, timeout):
+        share.set_consent(home, False)
+        raise OSError("offline")
+
+    monkeypatch.setattr(share.urllib.request, "urlopen", network_failure)
+    assert "отменена" in share.send(home, {})
+    assert not (share.folder(home) / "outbox").exists()

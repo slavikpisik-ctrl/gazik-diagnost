@@ -468,9 +468,10 @@ def disconnect() -> str:
     того, чему мост научился, уходит в общую базу (фоном, не задерживает)."""
     session.detach()
     from . import share
-    if share.consent(session.home):
+    home = session.home
+    if share.consent(home):
         import threading
-        threading.Thread(target=lambda: share.send(session.home, share.bundle(session.home)),
+        threading.Thread(target=lambda: share.send(home, share.bundle(home)),
                          daemon=True).start()
         return "Отключено. Опыт этой работы (обезличенно) уходит в общую базу."
     return "Отключено."
