@@ -134,6 +134,8 @@ class UdsResult:
     def describe(self) -> str:
         if self.ok:
             return "ответ положительный: " + hexs(self.data)
+        if self.nrc is None:
+            return f"ответ не соответствует запросу: {hexs(self.data)}"
         return f"ОТКАЗ 0x{self.nrc:02X}: {self.nrc_text} (ответ {hexs(self.data)})"
 
 
@@ -242,11 +244,11 @@ def describe_request(payload: bytes) -> str:
 def parse_response(request: bytes, response: bytes) -> UdsResult:
     """Сопоставить ответ с запросом."""
     sid = request[0] if request else 0
-    if len(response) >= 3 and response[0] == 0x7F:
+    if not is_response_to(request, response):
+        return UdsResult(ok=False, sid=sid, data=response, nrc=None)
+    if response[0] == 0x7F:
         return UdsResult(ok=False, sid=sid, data=response, nrc=response[2])
-    if response and response[0] == ((sid + 0x40) & 0xFF):
-        return UdsResult(ok=True, sid=sid, data=response)
-    return UdsResult(ok=False, sid=sid, data=response, nrc=None)
+    return UdsResult(ok=True, sid=sid, data=response)
 
 
 def is_response_to(request: bytes, response: bytes) -> bool:
@@ -254,8 +256,13 @@ def is_response_to(request: bytes, response: bytes) -> bool:
     if not request or not response:
         return False
     if response[0] == 0x7F:
-        return len(response) >= 2 and response[1] == request[0]
-    return response[0] == ((request[0] + 0x40) & 0xFF)
+        return len(response) >= 3 and response[1] == request[0]
+    if response[0] != ((request[0] + 0x40) & 0xFF):
+        return False
+    if request[0] == 0x22 and len(request) == 3:
+        # При чтении одного DID блок повторяет его в ответе. Предыдущий DID мог запоздать.
+        return response[1:3] == request[1:3]
+    return True
 
 
 def decode_dtcs_19_02(response: bytes) -> List[Dtc]:
