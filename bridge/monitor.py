@@ -53,6 +53,20 @@ def summary(tool, result):
     return VIN.sub("•••", lines[0])[:240] if lines else ""
 
 
+def _track_call(pending, row):
+    call = row.get("call")
+    if call and row.get("phase") == "start":
+        pending[call] = row
+    elif call and row.get("phase") == "end":
+        pending.pop(call, None)
+
+
+def _current_call(pending):
+    # При равном приоритете показываем последний вызов. Опрос состояния остаётся в ленте.
+    return max(reversed(pending.values()), default=None,
+               key=lambda row: (bool(row.get("changing")), row.get("detail") not in ("status", "job_status")))
+
+
 class Activity:
     """Свой файл на процесс. Наблюдатель не открывает транспорт и не берёт его замок."""
     def __init__(self, home):
@@ -62,17 +76,20 @@ class Activity:
         self.adapter = ""
         self.attached = False
         self.last_job = None
-        self.lock = threading.Lock()
+        self.pending = {}
+        self.lock = threading.RLock()
 
     def write(self, category, title, detail="", **fields):
         with self.lock:
             row = dict(t=time.time(), category=category, title=title, detail=detail,
                        source=self.source, journal=self.journal, adapter=self.adapter,
                        attached=self.attached, **fields)
+            _track_call(self.pending, row)
+            event = dict(row, current=_current_call(self.pending))
             try:
                 self.path.parent.mkdir(parents=True, exist_ok=True)
                 with self.path.open("a", encoding="utf-8") as f:
-                    f.write(json.dumps(row, ensure_ascii=False) + "\n")
+                    f.write(json.dumps(event, ensure_ascii=False) + "\n")
             except OSError:
                 pass  # Отказ журнала не прерывает диагностику.
 
@@ -90,13 +107,14 @@ class Activity:
     def background(self, job):
         if job is None:
             return
-        finished = job.finished.is_set()
-        state = (job.started, finished)
-        if state != self.last_job:
-            self.last_job = state
-            self.write("error" if job.error else "action", job.title,
-                       job.error or ("Фоновая работа завершена" if finished else "Запущено в фоне"),
-                       phase="end" if finished else "start", call=f"job-{job.started}")
+        with self.lock:
+            finished = job.finished.is_set()
+            state = (job.started, finished)
+            if state != self.last_job:
+                self.last_job = state
+                self.write("error" if job.error else "action", job.title,
+                           job.error or ("Фоновая работа завершена" if finished else "Запущено в фоне"),
+                           phase="end" if finished else "start", call=f"job-{job.started}")
 
 
 def tail(path, size=65536):
@@ -193,14 +211,14 @@ def snapshot(home: Path, selected=""):
                 event = exchange(row)
                 if event:
                     frames.append(event)
-    # Начатый внешний вызов остаётся виден во время коротких вложенных запросов.
-    pending = {}
-    for row in actions:
-        if row.get("phase") == "start":
-            pending[row.get("call")] = row
-        elif row.get("phase") == "end":
-            pending.pop(row.get("call"), None)
-    current = next(reversed(pending.values()), None) if pending else None
+    if "current" in state:
+        current = state["current"]
+    else:
+        # Старые журналы содержат только начало и конец вызовов.
+        pending = {}
+        for row in actions:
+            _track_call(pending, row)
+        current = _current_call(pending)
     latest = max(state["t"], max((f["t"] for f in frames), default=0))
     events = sorted(actions[-35:] + frames[-45:], key=lambda r: r["t"], reverse=True)
     return dict(streams=choices, stream=path.stem, state=state, events=events,
