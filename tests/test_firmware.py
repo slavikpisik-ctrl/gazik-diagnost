@@ -123,3 +123,45 @@ def test_firmware_reports_programming_before_manufacture(s, did, raw):
     assert "01.11.2023 раньше даты изготовления блока 02.11.2023" in out, out
     assert "последняя отметка прошивки - заводская" not in out
     assert "Блок перешивали после изготовления" not in out
+
+
+def test_brand_reference_on_sim(s, home):
+    s.connect("sim")
+    assert "совпадает с эталоном марки" in s.firmware()
+    engine = s.session.transport.car.ecu("engine")
+    engine.cvn = bytes.fromhex("99999999")
+    out = s.firmware()
+    assert "CVN 99999999 отличается от эталона марки (1A2B3C4D)" in out
+    assert "добавить в словарь" not in out
+    engine.calid = b"SIMCAL0043"
+    path = home / "brands" / "sim" / "firmware.json"
+    before = path.read_bytes()
+    out = s.firmware()
+    assert "добавить в словарь" in out and "SIMCAL0043" in out
+    assert path.read_bytes() == before
+    engine.dids[0xF199] = bytes.fromhex("20240610")
+    assert "добавить в словарь" not in s.firmware()
+    engine.calid = None
+    assert "эталоном марки" not in s.firmware()
+
+
+def test_reference_uses_module_and_calid(tmp_path):
+    path = tmp_path / "firmware.json"
+    path.write_text('{"engine":{"A":["01020304","99aabbcc"]},"gearbox":{"A":["12345678"]}}')
+    notes = fw.reference_notes(path, "engine", ["A", "B"], ["99AABBCC", "12345678"], {})
+    assert len(notes) == 1 and "A" in notes[0] and "совпадает" in notes[0]
+    assert not fw.reference_notes(path, "engine", ["A"], ["01020304", "12345678"], {})
+    assert "отличается" in fw.reference_notes(path, "gearbox", ["A"], ["01020304"], {})[0]
+    path.write_text("{")
+    assert "проверить словарь" in fw.reference_notes(path, "engine", ["A"], ["01020304"], {})[0]
+
+
+def test_complete_mode09_pairs():
+    ids = b"CAL-A".ljust(16, b"\0") + b"CAL-B".ljust(16, b"\0")
+    assert fw.parse_calids([bytes.fromhex("490402") + ids]) == ["CAL-A", "CAL-B"]
+    assert not fw.parse_calids([bytes.fromhex("490402") + ids[:16]])
+    assert not fw.parse_calids([bytes.fromhex("490402") + bytes(16) + ids[16:]])
+    assert not fw.parse_cvns([bytes.fromhex("49060201020304")])
+    fragments = [bytes([0x49, 0x04, i + 1]) + ids[i*4:i*4 + 4] for i in range(8)]
+    assert fw.parse_calids(fragments[::-1], is_can=False) == ["CAL-A", "CAL-B"]
+    assert not fw.parse_calids(fragments[4:], is_can=False)
