@@ -127,3 +127,64 @@ def test_history_page_without_adapter(base):
     url = post(base + "/api/history/report", {"name": name, "findings": "Проверить впуск"})["url"]
     assert "Проверить впуск" in get(base + url)
     assert not json.loads(get(base + "/api/state"))["connected"]
+
+
+def test_monitor_keeps_measurement_visible_while_polling(base, monkeypatch):
+    from bridge import jobs
+
+    srv.connect("sim")
+    session = srv.session
+    monkeypatch.setattr(jobs, "ON_STATE", [session.publish_state])
+    # Удержать часы эмулятора, чтобы короткий тест успел увидеть незавершённый замер.
+    resume = threading.Event()
+    sleep = session.transport.sim_sleep
+
+    def hold_sleep(seconds):
+        resume.wait(5)
+        sleep(seconds)
+
+    monkeypatch.setattr(session.transport, "sim_sleep", hold_sleep)
+    try:
+        srv.warmup_test()
+        job = session.job
+        assert job and not job.finished.is_set()
+        activity = session.activity
+        waiting = threading.Event()
+        release = threading.Event()
+
+        def wait_for_poll(seconds):
+            waiting.set()
+            release.wait(seconds)
+
+        monkeypatch.setattr(job, "wait", wait_for_poll)
+        poll = threading.Thread(target=srv.job_status, kwargs={"wait_seconds": 5})
+        poll.start()
+        try:
+            assert waiting.wait(2)
+            current = json.loads(get(base + "/api/activity"))["current"]
+            assert current["title"] == job.title
+        finally:
+            release.set()
+            poll.join(5)
+        for _ in range(180):
+            srv.job_status(wait_seconds=0)
+        assert activity.path.stat().st_size > 65536
+        current = json.loads(get(base + "/api/activity"))["current"]
+        assert current["title"] == job.title
+    finally:
+        resume.set()
+        srv.job_status(stop=True)
+    assert json.loads(get(base + "/api/activity"))["current"] is None
+
+
+def test_monitor_reads_legacy_activity(home):
+    from bridge.monitor import snapshot
+
+    folder = home / "logs" / "activity"
+    folder.mkdir(parents=True)
+    rows = [
+        {"t": 1, "category": "action", "phase": "start", "call": "job-1", "title": "замер"},
+        {"t": 2, "category": "action", "phase": "start", "call": "poll", "detail": "job_status"},
+    ]
+    (folder / "old.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+    assert snapshot(home, "old")["current"] == rows[0]
