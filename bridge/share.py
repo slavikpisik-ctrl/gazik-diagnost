@@ -2,6 +2,7 @@
 
 Только с согласия человека (logs/share/consent.json; установщик спрашивает один раз, потом -
 инструмент share). Что уходит: то, чему мост научился, без данных клиента:
+  - наблюдения каталога: марка, известный поставщик, номер железа, вид функции;
   - выученные параметры и процедуры (brands/*/learned), общие выводы по маркам;
   - по машинам: марка, первые 10 знаков VIN (производитель, модель, мотор, год - БЕЗ серийного
     номера), чем подключались, на какие запросы базы сигналов блоки отвечали, выводы диагноста;
@@ -22,7 +23,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Dict, List, Optional
 
-from . import __version__
+from . import __version__, catalog
 
 VIN_RE = re.compile(r"\b[A-HJ-NPR-Z0-9]{17}\b")
 PHONE_RE = re.compile(r"(?<![\w/])(?:\+7|8)[\s\-(]*\d{3}[\s\-)]*\d{3}[\s\-]*\d{2}[\s\-]*\d{2}(?!\d)")
@@ -127,7 +128,7 @@ def bundle(home: Path) -> Dict:
         except ValueError:
             pass
     return {"program": "gazik-diagnost", "version": __version__, "made": time.strftime("%Y-%m-%d %H:%M"),
-            "learned": _learned(home), "cars": _cars(home), "sessions": _sessions(home, since)}
+            "blocks": catalog.export_observations(home), "learned": _learned(home), "cars": _cars(home), "sessions": _sessions(home, since)}
 
 
 def url(home: Path) -> str:

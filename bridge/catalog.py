@@ -8,10 +8,15 @@
 from __future__ import annotations
 
 import json
+import re
+import sqlite3
+from contextlib import closing
 from pathlib import Path
-from typing import Dict, List, Tuple
+from typing import Dict, List, NamedTuple, Tuple
 
 from . import service_match as sm
+from .brands import available_brands
+from .procedures import KINDS
 
 SOURCE_RU = {"recorded": "есть запись функции", "read": "видел на машине"}
 
@@ -115,3 +120,72 @@ def shared_for_review(home: Path, system: str = "") -> List[str]:
                 fields.append("[" + " ".join(kind.split()) + "]")
             rows.append(f"  {' · '.join(fields)} — {path.relative_to(home).as_posix()}")
     return rows
+
+
+class Observation(NamedTuple):
+    brand: str
+    supplier: str
+    hw: str
+    kind: str
+
+
+def _observations(home, rows):
+    brands = set(available_brands(home))
+    suppliers = {name for name, _ in sm.SUPPLIERS}
+    seen = set()
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        values = [row.get(k, "") for k in Observation._fields]
+        if not all(isinstance(v, str) for v in values):
+            continue
+        obs = Observation(*values)
+        if obs.brand not in brands or obs.supplier not in suppliers or (obs.kind and obs.kind not in KINDS):
+            continue
+        # F192 хранится без разделителей. Исключаем свободный текст, VIN и номера телефонов.
+        if not re.fullmatch(r"[A-Z0-9]+", obs.hw) or not re.search(r"[0-9]", obs.hw):
+            continue
+        if re.search(r"[A-HJ-NPR-Z0-9]{17}|[78][0-9]{10}", obs.hw) or re.fullmatch(r"[0-9]{11,15}", obs.hw):
+            continue
+        seen.add(obs)
+    return sorted(seen)
+
+
+def export_observations(home: Path) -> List[dict]:
+    rows = []
+    for hw, entry in _load(home).items():
+        if not isinstance(entry, dict) or not isinstance(entry.get("brands"), dict):
+            continue
+        for brand, source in entry["brands"].items():
+            if source in ("read", "recorded"):
+                rows.append(dict(brand=brand, hw=hw, supplier=entry.get("supplier"), kind=entry.get("kind", "")))
+    return [obs._asdict() for obs in _observations(home, rows)]
+
+
+def _received_path(home: Path) -> Path:
+    return home / "learned" / "shared_blocks.sqlite3"
+
+
+def import_observations(home: Path, rows) -> int:
+    observations = _observations(home, rows) if isinstance(rows, list) else []
+    if not observations:
+        return 0
+    path = _received_path(home)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("""CREATE TABLE IF NOT EXISTS blocks (
+            brand TEXT, supplier TEXT, hw TEXT, kind TEXT, PRIMARY KEY (brand, supplier, hw, kind))""")
+        db.executemany("INSERT OR IGNORE INTO blocks (brand, supplier, hw, kind) VALUES (?, ?, ?, ?)", observations)
+        return db.total_changes
+
+
+def received_observations(home: Path, system: str = "") -> List[Observation]:
+    path = _received_path(home)
+    if not path.is_file():
+        return []
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='blocks'").fetchone():
+            return []  # Первый импорт ещё создаёт каталог.
+        rows = db.execute("""SELECT brand, supplier, hw, kind FROM blocks
+                             WHERE ? = '' OR kind = ? ORDER BY supplier, hw, brand, kind""", (system, system))
+        return [Observation(*row) for row in rows]

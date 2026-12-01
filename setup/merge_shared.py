@@ -1,6 +1,6 @@
 """Собрать присланный опыт (пакеты bridge/share.py) в общую базу Газик Диагноста.
 
-python setup/merge_shared.py <папка с пакетами .json>
+python setup/merge_shared.py <пакет.json или папка с пакетами>
 python setup/merge_shared.py --url https://gazik-share.<имя>.workers.dev --token <READ_TOKEN>
 
 Что делает (своё не перезаписывает, только добавляет):
@@ -21,6 +21,9 @@ from pathlib import Path
 from typing import Dict, Iterable, List
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+from bridge import catalog
+
 done_path = ROOT / "logs" / "share" / "merged.json"
 
 
@@ -35,6 +38,8 @@ def merge_bundle(data: Dict) -> Dict[str, int]:
     stat = {"params": 0, "notes": 0, "procedures": 0, "support": 0}
     if data.get("program") != "gazik-diagnost":
         return stat
+    if "blocks" in data:
+        stat["blocks"] = catalog.import_observations(ROOT, data["blocks"])
     for brand, item in (data.get("learned") or {}).items():
         brand = "".join(ch for ch in str(brand).lower() if ch.isalnum() or ch in "-_")
         if not brand or not (ROOT / "brands" / brand).is_dir():
@@ -106,11 +111,13 @@ def main(argv: List[str]) -> int:
         token = argv[argv.index("--token") + 1] if "--token" in argv else ""
         source = _remote(url, token)
     elif len(argv) > 1:
-        source = ((str(p), _load_json(p, {})) for p in sorted(Path(argv[1]).glob("*.json")))
+        path = Path(argv[1])
+        paths = [path] if path.is_file() else sorted(path.glob("*.json"))
+        source = ((str(p), _load_json(p, {})) for p in paths)
     else:
         print(__doc__)
         return 2
-    total = {"packets": 0, "params": 0, "notes": 0, "procedures": 0, "support": 0}
+    total = {"blocks": 0, "packets": 0, "params": 0, "notes": 0, "procedures": 0, "support": 0}
     for key, data in source:
         if key in done:
             continue
