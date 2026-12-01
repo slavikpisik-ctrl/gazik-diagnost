@@ -85,3 +85,33 @@ def summary(home: Path, system: str = "") -> List[dict]:
                      "hw": key if "|" not in key else "", "kind": e.get("kind", ""), "brands": brands})
     rows.sort(key=lambda r: (-len(r["brands"]), r["supplier"]))
     return rows
+
+
+def shared_for_review(home: Path, system: str = "") -> List[str]:
+    """Строки каталога из паспортов поступивших процедур в learned/shared."""
+    rows = []
+    for path in sorted((home / "brands").glob("*/learned/shared/*.json")):
+        try:
+            proc = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(proc, dict) or not isinstance(proc.get("steps"), list) or not proc["steps"]:
+            continue
+        kind = proc.get("kind", "")
+        if not isinstance(kind, str) or (system and kind.strip().lower() != system):
+            continue
+        passport = proc.get("module_id")
+        if not isinstance(passport, dict):
+            continue
+        fields = []
+        for value, label in ((passport.get("supplier") or passport.get("supplier_id"), ""),
+                             (passport.get("supplier_hw"), "№ "), (passport.get("supplier_sw"), "ПО "),
+                             (passport.get("oem_part"), "OEM "),
+                             (passport.get("name") or passport.get("system_name"), "")):
+            if isinstance(value, str) and value.strip():
+                fields.append(label + " ".join(value.split()))
+        if fields:
+            if kind.strip():
+                fields.append("[" + " ".join(kind.split()) + "]")
+            rows.append(f"  {' · '.join(fields)} — {path.relative_to(home).as_posix()}")
+    return rows
