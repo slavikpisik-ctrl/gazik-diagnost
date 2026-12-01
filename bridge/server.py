@@ -3691,7 +3691,7 @@ def share(send: bool = False, consent: str = "") -> str:
                   for v in data["learned"].values())
     lines = [f"Согласие делиться: {'да' if sh.consent(session.home) else 'нет' if sh.consent(session.home) is False else 'не спрашивали'}.",
              f"В пакете: марок с выученным {len(data['learned'])} (записей {learned}), машин {len(data['cars'])}, "
-             f"событий сессий {sum(data['sessions']['events'].values())}. VIN - только первые 10 знаков, "
+             f"наблюдений о блоках {len(data['blocks'])}, событий сессий {sum(data['sessions']['events'].values())}. VIN - только первые 10 знаков, "
              "телефоны вычищены, сырых данных нет.",
              f"Куда: {sh.url(session.home) or 'адрес общей базы не настроен - пакет ляжет в logs/share/outbox'}."]
     if send:
@@ -3977,13 +3977,14 @@ def procedure_reident(brand: str, name: str, module: str = "") -> str:
 @_safe
 def block_catalog(system: str = "") -> str:
     """Каталог «какой блок на каких марках стоит» - копится из записанных функций и чтений service_find.
-    Также показывает паспорта и файлы процедур, полученных от других мастерских для проверки.
+    Показывает наблюдения других мастерских и пути к присланным процедурам для проверки.
     Работает без подключения к машине. system - фильтр: epb, dpf..."""
     from . import catalog
     kind = system.lower().strip()
     rows = catalog.summary(session.home, kind)
     received = catalog.shared_for_review(session.home, kind)
-    if not rows and not received:
+    observations = catalog.received_observations(session.home, kind)
+    if not rows and not received and not observations:
         if kind:
             return f"Для вида {kind} в каталоге пока нет записей."
         return ("Каталог блоков пока пуст. Он наполняется сам: записал функцию (procedure_draft/"
@@ -3993,6 +3994,11 @@ def block_catalog(system: str = "") -> str:
         who = " ".join(x for x in (r["supplier"], r["hw"] and "№ " + r["hw"], r["name"] and f"«{r['name']}»",
                                    r["kind"] and f"[{r['kind']}]") if x)
         lines.append(f"  {who or '(без номера)'}: " + ", ".join(f"{b} - {s}" for b, s in r["brands"]))
+    if observations:
+        lines.append("Наблюдения других мастерских:")
+        for obs in observations:
+            kind_label = f" [{obs.kind}]" if obs.kind else ""
+            lines.append(f"  {obs.brand} — {obs.supplier} № {obs.hw}{kind_label}")
     if received:
         lines.append("От других мастерских — на проверку:")
         lines.extend(received)

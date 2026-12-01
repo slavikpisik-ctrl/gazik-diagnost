@@ -124,3 +124,36 @@ def test_imported_passport_visible_for_review_only(s, home, monkeypatch, tmp_pat
     matches = s.service_find("epb", module="7A0:7A8", brand="sim")
     assert "Bosch" in matches and "пока нет" in matches and "bench_sample" not in matches, matches
     assert "bench_sample" not in s.procedure_list("vag")
+
+
+def test_exchange_catalog_observations(s, home, tmp_path_factory, monkeypatch):
+    import shutil
+    from bridge import catalog
+    import merge_shared as ms
+
+    s.connect("sim")
+    assert "Bosch" in s.service_find("epb", module="7A0:7A8", brand="sim")
+    # Эти поля мастерской не должны попасть в раздел наблюдений.
+    catalog.record(home, {"supplier": "Bosch", "supplier_hw": "TEST0000000000001"}, "sim", "read", "epb")
+    catalog.record(home, {"supplier": "Bosch", "supplier_hw": "79990000000"}, "sim", "read", "epb")
+    assert "не согласился" in s.share(send=True)
+    assert "пакет сохранён" in s.share(send=True, consent="да")
+    packet_path, = (share.folder(home) / "outbox").glob("*.json")
+    packet = json.loads(packet_path.read_text(encoding="utf-8"))
+    observed = {"brand": "sim", "supplier": "Bosch", "hw": "0265956123", "kind": "epb"}
+    assert packet["blocks"] == [observed]
+    recipient = tmp_path_factory.mktemp("recipient")
+    shutil.copytree(home / "brands/sim", recipient / "brands/sim")
+    monkeypatch.setattr(ms, "ROOT", recipient)
+    monkeypatch.setattr(ms, "done_path", recipient / "logs/share/merged.json")
+    assert ms.main(["merge_shared.py", str(packet_path)]) == 0
+    assert ms.merge_bundle(packet)["blocks"] == 0
+    assert ms.merge_bundle({"program": "gazik-diagnost", "blocks": [
+        dict(observed, brand="../other"), dict(observed, supplier=[]), dict(observed, hw="TEST0000000000001")
+    ]})["blocks"] == 0
+    s.session.detach()
+    monkeypatch.setattr(srv, "session", Session(recipient))
+    out = s.block_catalog("epb")
+    assert "Наблюдения других мастерских" in out and "0265956123" in out and "sim" in out, out
+    assert "0265956123" not in s.block_catalog("dpf")
+    assert share.bundle(recipient)["blocks"] == []
