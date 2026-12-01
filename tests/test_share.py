@@ -96,3 +96,31 @@ def test_withdrawal_during_network_failure_skips_outbox(home, monkeypatch):
     monkeypatch.setattr(share.urllib.request, "urlopen", network_failure)
     assert "отменена" in share.send(home, {})
     assert not (share.folder(home) / "outbox").exists()
+
+
+def test_imported_passport_visible_for_review_only(s, home, monkeypatch, tmp_path_factory):
+    import merge_shared as ms
+
+    sender = tmp_path_factory.mktemp("sender")
+    learned = sender / "brands" / "vag" / "learned"
+    learned.mkdir(parents=True)
+    procedure = {
+        "kind": "epb", "module": "parking_brake", "status": "verified",
+        "module_id": {"supplier": "Bosch", "supplier_hw": "0265956123", "name": "EPB"},
+        "steps": [{"send": "22 F1 89"}],
+    }
+    (learned / "bench_sample.json").write_text(json.dumps(procedure))
+    monkeypatch.setattr(ms, "ROOT", home)
+    assert ms.merge_bundle(share.bundle(sender))["procedures"] == 1
+    inbox = home / "brands/vag/learned/shared"
+    (inbox / "broken.json").write_text("{")
+    (inbox / "no_passport.json").write_text(json.dumps(dict(procedure, module_id={})))
+    out = s.block_catalog(" EPB ")
+    assert "на проверку" in out and "Bosch" in out and "0265956123" in out, out
+    assert "brands/vag/learned/shared/bench_sample.json" in out
+    assert "22 F1 89" not in out and "no_passport" not in out
+    assert "Для вида dpf в каталоге пока нет записей" in s.block_catalog("dpf")
+    s.connect("sim")
+    matches = s.service_find("epb", module="7A0:7A8", brand="sim")
+    assert "Bosch" in matches and "пока нет" in matches and "bench_sample" not in matches, matches
+    assert "bench_sample" not in s.procedure_list("vag")

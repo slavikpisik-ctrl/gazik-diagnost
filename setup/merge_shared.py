@@ -8,7 +8,7 @@ python setup/merge_shared.py --url https://gazik-share.<имя>.workers.dev --to
 - выводы по маркам -> brands/<марка>/learned/notes.jsonl (повторы отбрасываются);
 - что блоки поддерживают -> brands/<марка>/learned/support_stats.json: запрос -> [ответил, спрашивали];
 - присланные процедуры -> brands/<марка>/learned/shared/<имя>.json - НА ПРОВЕРКУ: рабочими сами
-  не становятся (мост их не видит, пока человек не перенесёт и не проверит procedure_check).
+  не становятся; block_catalog показывает их паспорта и пути к файлам для проверки.
 Пакеты - чужие данные: только читаются как JSON, ничего из них не выполняется.
 """
 from __future__ import annotations

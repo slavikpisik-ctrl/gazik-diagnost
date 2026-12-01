@@ -3977,17 +3977,25 @@ def procedure_reident(brand: str, name: str, module: str = "") -> str:
 @_safe
 def block_catalog(system: str = "") -> str:
     """Каталог «какой блок на каких марках стоит» - копится из записанных функций и чтений service_find.
-    Видно, где один и тот же блок (Bosch/TRW...) и откуда функция подтянется. system - фильтр: epb, dpf..."""
+    Также показывает паспорта и файлы процедур, полученных от других мастерских для проверки.
+    Работает без подключения к машине. system - фильтр: epb, dpf..."""
     from . import catalog
-    rows = catalog.summary(session.home, system.lower().strip())
-    if not rows:
+    kind = system.lower().strip()
+    rows = catalog.summary(session.home, kind)
+    received = catalog.shared_for_review(session.home, kind)
+    if not rows and not received:
+        if kind:
+            return f"Для вида {kind} в каталоге пока нет записей."
         return ("Каталог блоков пока пуст. Он наполняется сам: записал функцию (procedure_draft/"
                 "procedure_reident) или вызвал service_find на машине - блок попадает в каталог.")
-    lines = ["Каталог блоков (кто где стоит):"]
+    lines = ["Каталог блоков (кто где стоит):"] if rows else []
     for r in rows:
         who = " ".join(x for x in (r["supplier"], r["hw"] and "№ " + r["hw"], r["name"] and f"«{r['name']}»",
                                    r["kind"] and f"[{r['kind']}]") if x)
         lines.append(f"  {who or '(без номера)'}: " + ", ".join(f"{b} - {s}" for b, s in r["brands"]))
+    if received:
+        lines.append("От других мастерских — на проверку:")
+        lines.extend(received)
     return "\n".join(lines)
 
 
