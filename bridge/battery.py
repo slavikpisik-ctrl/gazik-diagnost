@@ -59,15 +59,20 @@ def analyze(samples: List[Sample], load_after: float = 0.0, verdicts: bool = Tru
     pre = _volts(samples[:dip_at] if dip_at else samples)
     res.rest = round(median(pre or first), 2)
     if dip_at is None:
-        rpm_seen = [r for _, _, r in samples if r is not None and r >= RUN_RPM]
-        if rpm_seen and res.rest >= 13.2:
-            res.started, res.run_v = True, res.rest
-            res.warnings.append("мотор уже работал до теста: просадку на пуске не видно - "
+        running_at = next((i for i, (_, _, rpm) in enumerate(samples)
+                           if rpm is not None and rpm >= RUN_RPM), None)
+        if running_at is not None:
+            running = [v for _, v, rpm in samples if v is not None and rpm is not None and rpm >= RUN_RPM]
+            res.started = True
+            res.run_v = round(median(running), 2) if running else None
+            stopped = [v for _, v, rpm in samples[:running_at] if v is not None and rpm == 0]
+            res.rest = round(median(stopped), 2) if stopped else None
+            res.warnings.append("есть обороты работающего мотора, просадка на пуске не записана - "
                                 "заглуши, включи зажигание и повтори")
         elif verdicts:
             res.warnings.append("прокрутки не было: после старта теста заводи мотор (за 3-20 с)")
         if verdicts:
-            _judge(res)
+            _judge(res, load_after)
         return res
     res.crank_start = samples[dip_at][0]
     # конец прокрутки: обороты поднялись или пошла зарядка (выше покоя) - что раньше
@@ -97,11 +102,11 @@ def analyze(samples: List[Sample], load_after: float = 0.0, verdicts: bool = Tru
     else:
         res.crank_seconds = round(samples[-1][0] - res.crank_start, 1)
     if verdicts:
-        _judge(res)
+        _judge(res, load_after)
     return res
 
 
-def _judge(res: Result) -> None:
+def _judge(res: Result, load_after: float) -> None:
     v = res.verdicts
     if res.rest is not None:
         if res.rest < 12.0:
@@ -115,9 +120,8 @@ def _judge(res: Result) -> None:
         elif res.crank_min < 9.6:
             v.append(("battery_weak", f"на прокрутке {res.crank_min} В (норма от 9.6 В) - АКБ теряет ёмкость "
                                       f"или плохой контакт на клеммах/массе"))
-    if res.gaps and res.crank_start is not None:
-        v.append(("battery_weak", f"адаптер {res.gaps} раз не ответил по напряжению - на прокрутке, скорее "
-                                  f"всего, просадка ниже 7 В: ELM327 питается от того же разъёма"))
+    if res.gaps:
+        res.warnings.append(f"Пропуски измерения напряжения: {res.gaps}. Напряжение в эти моменты неизвестно.")
     if res.crank_start is not None and not res.started:
         v.append(("no_start", f"крутил {res.crank_seconds} с и не завёлся - причина в моторе (топливо, "
                               f"зажигание, датчики), если просадка в норме"))
@@ -130,12 +134,16 @@ def _judge(res: Result) -> None:
         elif res.run_v < 13.4 and res.load_v is None:
             v.append(("smart_or_weak", f"на ХХ {res.run_v} В: у машин с умной зарядкой это бывает нормой - "
                                        f"повтори с нагрузкой (load_after), напряжение должно подняться"))
-        if res.load_v is not None and res.load_v < 13.0:
-            v.append(("charging", f"под нагрузкой {res.load_v} В - генератор не держит нагрузку"))
+    if res.load_v is not None and res.load_v < 13.0:
+        v.append(("charging", f"под нагрузкой {res.load_v} В - генератор не держит нагрузку"))
     if res.peak_v is not None and res.peak_v > 14.9:
         v.append(("overcharge", f"доходило до {res.peak_v} В - перезаряд: регулятор напряжения"))
     if not v:
-        v.append(("ok", "АКБ, стартер и зарядка в норме"))
+        if res.gaps or res.crank_min is None or res.run_v is None or (load_after and res.load_v is None):
+            v.append(("incomplete", "Замер неполный. Проверь связь с адаптером и повтори запись "
+                                    "от включения зажигания до работы двигателя."))
+        else:
+            v.append(("ok", "АКБ, стартер и зарядка в норме"))
 
 
 PLAN = {
