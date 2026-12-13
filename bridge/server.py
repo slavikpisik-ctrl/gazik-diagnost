@@ -1387,7 +1387,7 @@ def battery_test(max_seconds: float = 45, run_seconds: float = 8, load_after: fl
                            "verdicts": [k for k, _ in res.verdicts]})
     tail = f"\nЗамеров: {len(samples)}. Запись: {path}"
     if recovered:
-        tail += "\nАдаптер перезапускался от просадки - связь восстановлена."
+        tail += "\nПосле пропуска замера мост повторно настроил адаптер."
     return battery.render(res) + tail
 
 
