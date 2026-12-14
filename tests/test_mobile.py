@@ -9,7 +9,7 @@ import threading
 import pytest
 
 from bridge import mobile
-from bridge.mobile_obd import READS, analyze, demo_packet
+from bridge.mobile_obd import FRAME_READS, READS, analyze, demo_packet
 
 
 def test_scanx_on_simulator_separates_gearbox():
@@ -20,6 +20,70 @@ def test_scanx_on_simulator_separates_gearbox():
     assert "+25.0%" in eng["facts"][0]
     assert not box["plan"] and [s["id"] for s in box["sensors"]] == ["0D"]
     assert {s["id"]: s["value"] for s in eng["sensors"]}["0C"] == 800
+    frame = eng["frame"]
+    assert "frame" not in box and frame["code"] == "P0171" and not frame["partial"]
+    assert {s["id"]: s["value"] for s in frame["sensors"]}["0C"] == 780
+    assert "записан на холостом" in str(eng["causes"][0]["why"])
+
+
+def test_mobile_frame_under_load_changes_plan_only_when_checked():
+    packet = demo_packet("pump")
+    engine = analyze(packet)["blocks"][0]
+    assert "Недолив" in engine["causes"][0]["title"]
+    assert "3400 об/мин" in str(engine["facts"]) and "95 км/ч" in str(engine["facts"])
+    # Совместимость с обычным циклом и клиентом 1.49.0.
+    packet["answers"] = {k: packet["answers"][k] for k in READS}
+    ordinary = analyze(packet)["blocks"][0]
+    assert "frame" not in ordinary and "Подсос" in ordinary["causes"][0]["title"]
+    assert engine["sensors"] == ordinary["sensors"]
+
+
+@pytest.mark.parametrize("marker", [
+    "NO DATA", "7E8 05 42 02 00 00 00", "7E8 05 42 02 00 03 01", "7E8 05 42 02 01 01 71",
+    "7E9 05 42 02 00 01 71", "7E8 05 41 02 00 01 71", "7E8 04 42 02 00 01",
+])
+def test_mobile_unconfirmed_frame_does_not_change_diagnosis(marker):
+    packet = demo_packet("pump")
+    packet["answers"]["020200"] = marker
+    engine, box = analyze(packet)["blocks"]
+    assert engine["frame"] is None and "frame" not in box
+    assert "Подсос" in engine["causes"][0]["title"]
+    assert "стоп-кадр" not in str(engine["facts"])
+
+
+def test_partial_extended_frame_filters_other_pid_frame_and_ecu():
+    packet = demo_packet("pump")
+    packet["protocol"] = "9"
+    answers = packet["answers"]
+    for cmd, raw in answers.items():
+        answers[cmd] = raw.replace("7E8 ", "18 DA F1 10 ").replace("7E9 ", "18 DA F1 18 ")
+    answers["020C00"] = "18 DA F1 18 05 42 0C 00 35 20\r18 DA F1 10 05 42 0C 01 35 20"
+    answers["020400"] = "18 DA F1 10 04 42 05 00 C7"
+    answers["020600"] = "18 DA F1 22 04 42 06 00 7F"
+    engine, box = analyze(packet)["blocks"]
+    assert engine["frame"]["partial"] and "frame" not in box
+    assert {s["id"] for s in engine["frame"]["sensors"]} == {"05", "07", "0D"}
+    assert "Подсос" in engine["causes"][0]["title"]
+    assert "под нагрузкой" not in str(engine["causes"])
+
+
+@pytest.mark.parametrize("rpm,speed", [("00 00", "00"), ("03 20", "00"), ("0C 30", "28")])
+def test_stopped_cranking_or_moving_frame_is_not_idle(rpm, speed):
+    packet = demo_packet()
+    packet["answers"]["020C00"] = f"7E8 05 42 0C 00 {rpm}"
+    packet["answers"]["020D00"] = f"7E8 04 42 0D 00 {speed}"
+    assert "записан на холостом" not in str(analyze(packet))
+
+
+def test_frame_never_substitutes_a_missing_live_ecu_or_a_complete_request_set():
+    packet = demo_packet()
+    packet["answers"].update(dict.fromkeys(READS, "NO DATA"))
+    with pytest.raises(ValueError, match="Нет полных ответов"):
+        analyze(packet)
+    packet = demo_packet()
+    del packet["answers"][FRAME_READS[-1]]
+    with pytest.raises(ValueError, match="Неверный набор"):
+        analyze(packet)
 
 
 def test_extended_can_multiframe_interleaved():
