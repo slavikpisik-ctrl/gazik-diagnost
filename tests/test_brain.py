@@ -41,6 +41,40 @@ def test_leak_result_with_tied_causes_keeps_discriminating_test():
     assert brain.pick(st)[0] == "ve_test"
 
 
+def test_battery_retry_after_missing_voltage_on_sim(s, monkeypatch):
+    s.connect("sim", "cleared")
+    s.diagnose("аккумулятор разряжается")
+    transport = s.session.need()
+    start = transport.sim_clock()
+    voltage = transport.voltage
+    with monkeypatch.context() as m:
+        m.setattr(transport, "voltage", lambda: None if 6 < transport.sim_clock() - start < 7 else voltage())
+        assert "Замер неполный" in s.battery_test(load_after=10)
+    for _ in range(2):  # чтение рекомендации не расходует попытку
+        out = s.next_step()
+        assert "СЛЕДУЮЩИЙ ШАГ: battery_test(load_after=10)" in out
+        assert "Через 10 с после пуска" in out
+    assert "в норме" in s.battery_test(load_after=10)
+    assert "СЛЕДУЮЩИЙ ШАГ: battery_test" not in s.next_step()
+
+
+@pytest.mark.parametrize("first", [[], ["incomplete"]])
+def test_incomplete_battery_retry_is_bounded(first):
+    st = brain.State(causes={"battery": 4}, diagnosed=True, done=[("battery_test", first)])
+    assert brain.pick(st)[0] == "battery_test"
+    assert brain.pick(st, can_obd=False)[0] is None
+    st.done.append(("battery_test", ["incomplete"]))
+    assert brain.pick(st)[0] is None and brain.scores(st) == {"battery": 4}
+    st.done[0] = ("battery_test", ["battery_weak"])
+    assert brain.pick(st)[0] is None and brain.scores(st) == {"battery": 8}
+
+
+def test_incomplete_battery_does_not_override_more_likely_cause():
+    st = brain.State(causes={"battery": 2, "vacuum_leak": 9}, diagnosed=True,
+                     done=[("battery_test", ["incomplete"])])
+    assert brain.pick(st)[0] == "mixture_test"
+
+
 def test_effects_move_scores():
     st = brain.State(causes={"vacuum_leak": 6, "fuel_delivery": 5}, diagnosed=True)
     assert brain.pick(st)[0] == "mixture_test"

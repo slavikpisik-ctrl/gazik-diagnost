@@ -1383,7 +1383,7 @@ def battery_test(max_seconds: float = 45, run_seconds: float = 8, load_after: fl
         for ts, v, rpm in samples:
             w.writerow([_cell(ts), _cell(v), _cell(rpm)])
     res = battery.analyze(samples, load_after)
-    session.write_journal({"t": time.time(), "kind": "battery_test", "samples": len(samples),
+    session.write_journal({"t": time.time(), "kind": "battery_test", "samples": len(samples), "load_after": load_after,
                            "verdicts": [k for k, _ in res.verdicts]})
     tail = f"\nЗамеров: {len(samples)}. Запись: {path}"
     if recovered:
