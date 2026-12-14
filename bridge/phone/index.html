@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#f3f5f1">
+  <title>Газик Диагност · ScanX</title>
+  <link rel="icon" href="/icon.svg">
+  <link rel="stylesheet" href="/mobile.css">
+  <script defer src="/scanx.js"></script>
+  <script defer src="/mobile.js"></script>
+</head>
+<body>
+<header>
+  <img src="/icon.svg" width="42" height="42" alt="">
+  <strong>Газик Диагност</strong>
+  <span class="badge"><svg viewBox="0 0 24 24"><path d="M7 10V7a5 5 0 0 1 10 0v3M5 10h14v11H5zM12 14v3"/></svg>Чтение</span>
+</header>
+<main>
+  <section id="login" class="paper">
+    <small>ROKODIL SCANX &nbsp; / &nbsp; OBD-II</small>
+    <h1>Связь с ноутбуком</h1>
+    <p>Введи код из окна «Газика» на ноутбуке. Он действует до закрытия окна.</p>
+    <form id="pair">
+      <label for="key">Код подключения</label>
+      <input type="password" id="key" placeholder="16 символов" required autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="24">
+      <button type="submit">Подключиться</button>
+    </form>
+  </section>
+  <section id="work" hidden>
+    <div class="dash">
+      <div class="row">
+        <div id="mode">Ноутбук подключён</div>
+        <span id="stamp"></span>
+      </div>
+      <div id="start">
+        <h1>Rokodil ScanX</h1>
+        <p>Вставь адаптер, включи зажигание и отключись от Car Scanner. Выбери ScanX в списке Bluetooth.</p>
+      </div>
+      <div id="meters" hidden></div>
+      <div id="flow">
+        <svg viewBox="0 0 24 24"><path d="m5 6 13 12-6 4V2l6 4L5 18"/></svg>
+        <span id="status">Жду подключения адаптера</span>
+      </div>
+      <button id="scan">Подключить ScanX</button>
+      <button id="stop" hidden>Остановить опрос</button>
+      <button id="demo">Проверить на эмуляторе</button>
+    </div>
+    <p id="hint" hidden>Для связи со ScanX открой эту страницу по HTTPS в Bluefy на iPhone и разреши Bluetooth. В Safari доступен только эмулятор.</p>
+  </section>
+  <p id="error" role="alert" hidden></p>
+  <section id="result" hidden>
+    <div class="row picker"><label for="ecu">Блок ответа</label><select id="ecu"></select></div>
+    <div id="tabs">
+      <button data-tab="plan" aria-pressed="true">Разбор</button>
+      <button data-tab="codes">Ошибки</button>
+      <button data-tab="sensors">Датчики</button>
+    </div>
+    <div id="warning" hidden></div>
+    <div id="detail"></div>
+    <button id="copy">Скопировать отчёт</button>
+  </section>
+  <footer>
+    <span>OBD-II по CAN · Бензиновый двигатель</span>
+    <span>Разбор по правилам «Газика» на ноутбуке</span>
+    <button id="exit" hidden>Завершить сеанс</button>
+  </footer>
+</main>
+</body>
+</html>
