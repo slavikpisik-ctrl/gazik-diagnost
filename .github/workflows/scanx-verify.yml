@@ -1,0 +1,32 @@
+name: ScanX verification a1b04a5
+on:
+  push:
+    branches: ['astra/verify-scanx-a1b04a5']
+permissions:
+  contents: read
+jobs:
+  scanx:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: a1b04a5519e293f37e233fb6f912a2a2e5f09c2f
+          persist-credentials: false
+      - name: Install test dependencies
+        run: |
+          python3 -m venv "$RUNNER_TEMP/gazik"
+          echo "$RUNNER_TEMP/gazik/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/gazik/bin/python" -m pip install -r setup/requirements.txt playwright
+      - name: Check emulator and documentation
+        run: |
+          python -m bridge.agents_doc
+          git diff --exit-code -- AGENTS.md
+      - name: Check mobile browser with virtual ScanX
+        if: success() || failure()
+        run: |
+          python -m playwright install chromium
+          python -m tests.mobile_browser
+      - name: Run complete suite
+        if: success() || failure()
+        run: python -m pytest -q tests
