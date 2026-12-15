@@ -17,6 +17,8 @@ window.loseEngine = () => {
     }
 };
 window.restore = () => {packet = JSON.parse(original);};
+window.frameReads = 0;
+Object.defineProperty(navigator, "clipboard", {value:{writeText: async text => {window.copied = text;}}});
 const hand = new EventTarget();
 hand.properties = {notify:true, write:true};
 hand.startNotifications = async () => {};
@@ -24,6 +26,7 @@ hand.writeValueWithResponse = async bytes => {
     const cmd = new TextDecoder().decode(bytes).trim();
     const out = packet.answers[cmd] || ({ATZ:"ELM327 v1.5","0100":"7E8 06 41 00 00 00 00 01",ATDPN:"A6"})[cmd] || "OK";
     if (cmd === "03") window.count += 1;
+    if (cmd === "020200") window.frameReads += 1;
     const data = new TextEncoder().encode(out + "\r>");
     for (let pos = 0; pos < data.length; pos += 10) {
         hand.value = new DataView(data.buffer, pos, Math.min(10, data.length - pos));
@@ -61,16 +64,34 @@ def exercise(page, server):
             page.click(f"[data-tab={tab}]")
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), width
     page.set_viewport_size({"width": 390, "height": 844})
-    page.select_option("#ecu", "7E9")
     page.click("[data-tab=codes]")
+    assert "780 об/мин" in page.inner_text(".freeze") and "800" in page.inner_text("#meters")
+    assert page.is_hidden("#frame")
+    page.select_option("#ecu", "7E9")
+    assert page.is_hidden(".freeze")
     assert "Нет кодов" in page.inner_text("#detail") and "P0171" not in page.inner_text("#detail")
     page.click("#scan")
     page.wait_for_selector("#result:visible")
     assert "Подсос" in page.inner_text("#detail")
     page.wait_for_event("response", predicate=lambda r: r.url.endswith("/scan"))
     assert page.evaluate("window.count") >= 2
+    page.click("[data-tab=codes]")
+    assert page.is_hidden(".freeze") and page.evaluate("window.frameReads") == 0
+    page.click("#frame")
+    page.wait_for_selector(".freeze")
+    assert "780 об/мин" in page.inner_text(".freeze")
+    page.click("#copy")
+    report = page.evaluate("window.copied")
+    assert report.index("800 об/мин") < report.index("Стоп-кадр P0171") < report.index("780 об/мин")
+    page.wait_for_event("response", predicate=lambda r: r.url.endswith("/scan"))
+    assert page.evaluate("window.frameReads") == 1
+    page.select_option("#ecu", "7E9")
+    assert page.is_hidden("#frame") and page.is_hidden(".freeze")
+    page.select_option("#ecu", "7E8")
+    assert "780 об/мин" in page.inner_text(".freeze")
     page.evaluate("device.dispatchEvent(new Event('gattserverdisconnected'))")
     assert "отключился" in page.inner_text("#status") and "Последний снимок" in page.inner_text("#mode")
+    assert page.is_hidden("#frame")
     assert not page.evaluate("device.gatt.connected")
     page.route("**/scan", lambda r: r.abort())
     page.click("#scan")

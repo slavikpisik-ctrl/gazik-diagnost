@@ -6,10 +6,12 @@ import time
 
 from . import diagnose, dtc_text, obd2
 from .isotp import Reassembler, build_frames
+from .uds import dtc2_to_sae
 
 # Жёстко заданный набор на обеих сторонах. На телефон команды из сети не приходят.
 READS = ("03", "07", "010C", "0105", "0142", "0106", "0107", "0103",
          "010B", "0110", "011F", "010D")
+FRAME_READS = ("020200", "020C00", "020400", "020500", "020600", "020700", "020D00")
 CAN_HEADER = re.compile(r"(7E[89A-F]|18DAF1[0-9A-F]{2})((?:[0-9A-F]{2}){2,8})")
 
 
@@ -45,22 +47,29 @@ def _replies(command: str, raw: str, extended: bool):
             if len(codes) == p[1]:
                 complete[ecu] = codes
         else:
-            pid = int(command[2:], 16)
-            if p[:2] == bytes((0x41, pid)) and len(p) == 2 + obd2.pid_len(pid):
-                complete[ecu] = p[2:]
+            request = bytes.fromhex(command)
+            # В режиме 02 сверяем также номер кадра (только 00).
+            prefix = bytes([request[0] + 0x40]) + request[1:]
+            if p.startswith(prefix) and len(p) == len(prefix) + obd2.pid_len(request[1]):
+                complete[ecu] = p[len(prefix):]
     return {addr: value for addr, value in complete.items() if addr not in invalid}
 
 
-def _report(ecu: int, data: dict) -> dict:
-    live = {}
+def _sensors(data, commands):
+    values = {}
     sensors = []
-    for command in READS[2:]:
+    for command in commands:
         if command not in data or command == "0103":
             continue
-        key = command[2:]
+        key = command[2:4]
         name, value, unit = obd2.decode_pid(int(key, 16), data[command])
-        live[key] = value
+        values[key] = value
         sensors.append(dict(id=key, name=name, value=value, unit=unit))
+    return values, sensors
+
+
+def _report(ecu: int, data: dict, frame_requested: bool) -> dict:
+    live, sensors = _sensors(data, READS[2:])
     rpm = live.get("0C")
     # Без оборотов нельзя судить о просадке на заглушенном моторе.
     if rpm is None or 0 < rpm <= 400:
@@ -71,6 +80,14 @@ def _report(ecu: int, data: dict) -> dict:
     snap = diagnose.Snapshot(ts=time.time(), stage=stage,
                              stored=stored, pending=pending, live=live,
                              fuel_status=data["0103"][0] if "0103" in data else None)
+    extra = {}
+    if frame_requested and stored:
+        extra["frame"] = None
+        raw = data.get("020200")
+        if raw and raw != b"\x00\x00" and (code := dtc2_to_sae(*raw)) in stored:
+            snap.freeze_code = code
+            snap.freeze, readings = _sensors(data, FRAME_READS[1:])
+            extra["frame"] = dict(code=code, sensors=readings, partial=len(readings) < len(FRAME_READS) - 1)
     report = diagnose.analyze(snap)
 
     def codes(mode):
@@ -81,7 +98,8 @@ def _report(ecu: int, data: dict) -> dict:
     return dict(ecu=f"{ecu:X}", stored=codes("03"), pending=codes("07"), sensors=sensors,
                 facts=report.facts,
                 causes=[dict(title=diagnose.CAUSES[key][0], why=why) for key, _, why in report.causes],
-                plan=[dict(check=check, good=good, bad=bad) for _, check, good, bad in report.plan])
+                plan=[dict(check=check, good=good, bad=bad) for _, check, good, bad in report.plan],
+                **extra)
 
 
 def analyze(packet: dict) -> dict:
@@ -90,27 +108,31 @@ def analyze(packet: dict) -> dict:
     proto, answers = packet["protocol"], packet["answers"]
     if proto not in ("6", "7", "8", "9"):
         raise ValueError("Эта версия работает с OBD-II по CAN.")
-    if not isinstance(answers, dict) or set(answers) != set(READS):
+    if not isinstance(answers, dict) or set(answers) not in (set(READS), set(READS + FRAME_READS)):
         raise ValueError("Неверный набор запросов OBD-II.")
+    frame_requested = "020200" in answers
     blocks = {}
-    for command in READS:
+    for command in (READS + FRAME_READS if frame_requested else READS):
         raw = answers[command]
         if not isinstance(raw, str) or not raw.isascii() or len(raw) > 8192:
             raise ValueError("Неверный формат ответа ScanX.")
         for ecu, value in _replies(command, raw, proto in ("7", "9")).items():
+            # Кадр сам по себе не подтверждает, что ЭБУ ещё на связи.
+            if command in FRAME_READS and ecu not in blocks:
+                continue
             blocks.setdefault(ecu, {})[command] = value
     if not blocks:
         raise ValueError("Нет полных ответов ЭБУ. Проверь зажигание и разъём ScanX.")
-    return {"blocks": [_report(ecu, blocks[ecu]) for ecu in sorted(blocks)]}
+    return {"blocks": [_report(ecu, blocks[ecu], frame_requested) for ecu in sorted(blocks)]}
 
 
-def demo_packet() -> dict:
+def demo_packet(fault="leak") -> dict:
     """Штатный эмулятор моста, включая отдельный ответ коробки."""
     from .transports.sim import apply_fault, demo_car
     car = demo_car()
-    apply_fault(car, "leak")
+    apply_fault(car, fault)
     answers = {}
-    for command in READS:
+    for command in READS + FRAME_READS:
         lines = []
         for name in ("engine", "gearbox"):
             ecu = car.ecu(name)

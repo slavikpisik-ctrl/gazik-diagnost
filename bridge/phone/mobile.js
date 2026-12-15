@@ -43,6 +43,7 @@ function controls() {
   el("stop").hidden = !job || !job.radio;
   el("demo").hidden = !!job;
   el("demo").textContent = result && source === "Демо" ? "Повторить демо" : "Проверить на эмуляторе";
+  if (!job) el("frame").hidden = true;
 }
 
 el("pair").onsubmit = async event => {
@@ -76,10 +77,24 @@ function selected() {
 
 const modes = [["stored", "Сохранённые"], ["pending", "Ожидающие"]];
 const codeList = codes => codes === null ? "Нет ответа" : codes.length ? codes.map(c => c.code + " · " + c.text).join("\n") : "Нет кодов";
+const noFrame = "Нет подтверждённого стоп-кадра для сохранённых кодов этого ЭБУ.";
+
+function sensorRows(section, sensors) {
+  for (const sensor of sensors) {
+    const row = node("div", "", "row");
+    row.append(node("span", sensor.name), node("strong", valueOf(sensor)));
+    section.append(row);
+  }
+}
 
 function draw() {
   const block = selected();
-  const {stored, pending, sensors, causes, facts, plan} = block;
+  const {stored, pending, sensors, causes, facts, plan, frame} = block;
+  const button = el("frame");
+  button.hidden = !(tab === "codes" && job && job.radio && stored && stored.length);
+  button.disabled = !!(job && job.wantFrame);
+  button.textContent = button.disabled ? "Запрошен стоп-кадр…" :
+    frame === undefined ? "Прочитать стоп-кадр" : "Повторить чтение стоп-кадра";
   const count = new Set([...(stored || []), ...(pending || [])].map(c => c.code)).size;
   el("meters").replaceChildren();
   for (const [id, title] of [["0C", "об/мин"], ["05", "ОЖ, °C"], ["42", "ЭБУ, В"]]) {
@@ -103,15 +118,19 @@ function draw() {
       else for (const entry of block[id]) {
         section.append(node("h3", entry.code, "code"), node("p", entry.text));
       }
+      if (id === "stored" && frame !== undefined) {
+        const card = paper("СТОП-КАДР" + (frame ? " · " + frame.code : ""), "freeze");
+        if (!frame) card.append(node("p", noFrame));
+        else {
+          card.append(node("p", "В момент записи ошибки" + (frame.partial ? " · Данные неполные" : "")));
+          sensorRows(card, frame.sensors);
+        }
+      }
     }
   } else if (tab === "sensors") {
     const section = paper("ПОСЛЕДНИЙ ОПРОС");
     if (!sensors.length) section.append(node("p", "Нет показаний от этого блока."));
-    for (const sensor of sensors) {
-      const row = node("div", "", "row");
-      row.append(node("span", sensor.name), node("strong", valueOf(sensor)));
-      section.append(row);
-    }
+    sensorRows(section, sensors);
   } else {
     if (causes.length) {
       const first = paper("ВЕРОЯТНАЯ ПРИЧИНА");
@@ -208,11 +227,15 @@ async function start(demo) {
     progress("Выбери ScanX в списке Bluetooth");
     await owner.radio.connect(progress);
     while (job === owner) {
-      const packet = await owner.radio.scan(cmd => progress("Читаю OBD-II · " + cmd));
+      // Кнопка ставит чтение в очередь. В середине обычного цикла ничего не отправляем.
+      const withFrame = owner.wantFrame;
+      const packet = await owner.radio.scan(cmd =>
+        progress((cmd.startsWith("02") ? "Читаю стоп-кадр · " : "Читаю OBD-II · ") + cmd), withFrame);
       if (job !== owner) return;
       progress("Ноутбук разбирает ответы…");
       const report = await api("/scan", packet, key, owner);
       if (job !== owner) return;
+      if (withFrame) owner.wantFrame = false;
       show(report, false);
       progress("Получен разбор с ноутбука");
       await new Promise(resolve => setTimeout(resolve, 1200));
@@ -226,6 +249,11 @@ el("tabs").onclick = event => {
   if (event.target.dataset.tab) { tab = event.target.dataset.tab; draw(); }
 };
 el("ecu").onchange = draw;
+el("frame").onclick = () => {
+  if (!job || !job.radio) return;
+  job.wantFrame = true;
+  draw();
+};
 el("demo").onclick = () => start(true);
 el("scan").onclick = () => start(false);
 el("stop").onclick = () => stop();
@@ -234,7 +262,12 @@ el("copy").onclick = async () => {
   const b = selected();
   const lines = [source + " · ЭБУ " + b.ecu + " · " + stamp,
     ...modes.map(([id, title]) => title + " — " + codeList(b[id])),
+    "Текущие показания",
     ...b.sensors.map(s => s.name + " — " + valueOf(s)),
+    ...(b.frame === null ? [noFrame] : b.frame ? [
+      "Стоп-кадр " + b.frame.code + (b.frame.partial ? " · Неполный" : ""),
+      ...b.frame.sensors.map(s => s.name + " — " + valueOf(s))
+    ] : []),
     ...b.causes.map(c => "Версия — " + c.title),
     ...b.plan.map(p => p.check + ". Норма — " + p.good + ". При отклонении — " + p.bad)];
   try {

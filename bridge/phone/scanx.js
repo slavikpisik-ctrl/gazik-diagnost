@@ -8,6 +8,8 @@ const ScanX = (() => {
   const setup = ["ATZ", "ATE0", "ATL0", "ATS1", "ATH1", "ATSP0", "0100", "ATDPN"];
   const reads = ["03", "07", "010C", "0105", "0142", "0106", "0107", "0103",
                  "010B", "0110", "011F", "010D"];
+  const frameReads = ["020200", "020C00", "020400", "020500", "020600", "020700", "020D00"];
+  const allowed = new Set([...setup, ...reads, ...frameReads]);
   const uuid = n => "0000" + n.toString(16) + "-0000-1000-8000-00805f9b34fb";
 
   return class ScanX {
@@ -38,6 +40,7 @@ const ScanX = (() => {
 
     close() {
       this.closed = true;
+      this.frame = null;
       if (this.pending) this.pending.finish(new Error("Опрос остановлен."));
       if (this.reader) this.reader.removeEventListener("characteristicvaluechanged", this.receive);
       if (this.device) {
@@ -92,7 +95,7 @@ const ScanX = (() => {
     }
 
     ask(cmd, timeout = 4500) {
-      if (this.closed || !this.writer || this.pending || !(setup.includes(cmd) || reads.includes(cmd))) {
+      if (this.closed || !this.writer || this.pending || !allowed.has(cmd)) {
         throw new Error("Недопустимый запрос к адаптеру.");
       }
       return new Promise((resolve, reject) => {
@@ -114,14 +117,23 @@ const ScanX = (() => {
       });
     }
 
-    async scan(progress) {
+    async scan(progress, withFrame = false) {
       const answers = {};
-      for (const cmd of reads) {
+      for (const cmd of withFrame ? reads.concat(frameReads) : reads) {
         progress(cmd);
         answers[cmd] = await this.ask(cmd);
         if (/STOPPED|CAN ERROR|BUS ERROR|UNABLE TO CONNECT|LV RESET|BUFFER FULL/i.test(answers[cmd])) {
           throw new Error("Ошибка обмена с ЭБУ. Проверь зажигание и повтори.");
         }
+      }
+      // Сохраняем только в этом соединении, пока ответ 03 всех ЭБУ совпадает целиком.
+      if (withFrame) {
+        this.frame = {stored: answers["03"], data: {}};
+        for (const cmd of frameReads) this.frame.data[cmd] = answers[cmd];
+      } else if (this.frame && this.frame.stored === answers["03"]) {
+        Object.assign(answers, this.frame.data);
+      } else {
+        this.frame = null;
       }
       return {protocol: this.protocol, answers};
     }

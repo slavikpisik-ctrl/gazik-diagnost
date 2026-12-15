@@ -418,10 +418,11 @@ def analyze(snap: Snapshot, other: Optional[Snapshot] = None) -> Report:
                 parts.append(txt.format(val))
         if len(trims) == 2:
             parts.append(f"коррекции {trims[0]:+g} / {trims[1]:+g} %")
-        facts.append(f"стоп-кадр {snap.freeze_code or ''}: " + ", ".join(parts))
+        if parts:
+            facts.append(f"стоп-кадр {snap.freeze_code or ''}: " + ", ".join(parts))
         lean = snap.freeze_code in ("P0171", "P0174")
         if lean and f_rpm is not None:
-            if f_rpm < 1100 and (f_load is None or f_load < 40):
+            if 400 < f_rpm < 1100 and not f_spd and (f_load is None or f_load < 40):
                 add("vacuum_leak", 2, "код записан на холостом: бедно на ХХ - типично для подсоса")
             elif f_rpm > 2000 or (f_load is not None and f_load > 60):
                 add("fuel_delivery", 3, "код записан под нагрузкой: бедно на оборотах - типично для недолива")
