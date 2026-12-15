@@ -93,22 +93,60 @@ def exercise(page, server):
     assert "отключился" in page.inner_text("#status") and "Последний снимок" in page.inner_text("#mode")
     assert page.is_hidden("#frame")
     assert not page.evaluate("device.gatt.connected")
-    page.route("**/scan", lambda r: r.abort())
+    assert page.is_hidden("#retry")
+
+    # Теряем сеть после чтения. Повторная отправка не должна снова открывать BLE.
+    attempts = []
+
+    def offline(route):
+        attempts.append(route.request.post_data)
+        route.abort()
+
+    page.route("**/scan", offline)
+    page.click("#scan")
+    page.wait_for_selector("#retry:visible")
+    assert "ноутбука" in page.inner_text("#status") and not page.evaluate("device.gatt.connected")
+    sample_time = page.inner_text("#retry").split()[-1]
+    reads = page.evaluate("window.count")
+    page.click("#retry")
+    page.wait_for_selector("#retry:visible")
+    assert len(attempts) == 2 and attempts[0] == attempts[1]
+    page.unroute("**/scan")
+    page.evaluate("window.loseEngine()")
+    with page.expect_request("**/scan") as request:
+        page.click("#retry")
+    page.wait_for_selector("#result:visible")
+    assert request.value.post_data == attempts[0]
+    assert page.inner_text("#stamp") == sample_time and page.input_value("#ecu") == "7E8"
+    assert "Последний снимок" in page.inner_text("#mode") and page.is_hidden("#retry")
+    assert page.is_hidden("#stop") and not page.evaluate("device.gatt.connected")
+    assert page.evaluate("window.count") == reads
+    page.evaluate("window.restore()")
+
+    # Сервер отверг снимок. Повтор и предыдущий отчёт здесь недоступны.
+    page.route("**/scan", lambda r: r.fulfill(status=422, json={"error": "Нет полных ответов ЭБУ."}))
     page.click("#scan")
     page.wait_for_selector("#scan:visible")
-    assert "ноутбука" in page.inner_text("#status") and not page.evaluate("device.gatt.connected")
+    assert "Нет полных ответов" in page.inner_text("#status")
+    assert page.is_hidden("#retry") and page.is_hidden("#result")
     page.unroute("**/scan")
     page.click("#scan")
     page.wait_for_selector("#result:visible")
     page.evaluate("window.loseEngine()")
     page.wait_for_selector("#scan:visible")
     assert "7E8" in page.inner_text("#status") and "Последний снимок" in page.inner_text("#mode")
-    assert page.input_value("#ecu") == "7E8"
+    assert page.input_value("#ecu") == "7E8" and page.is_hidden("#retry")
     page.evaluate("window.restore()")
     page.click("#scan")
     page.wait_for_selector("#result:visible")
     page.click("#stop")
     assert not page.evaluate("device.gatt.connected")
+    page.route("**/scan", offline)
+    page.click("#scan")
+    page.wait_for_selector("#retry:visible")
+    page.click("#demo")
+    page.wait_for_selector("#result:visible")
+    assert page.is_hidden("#retry") and "Демо" in page.inner_text("#mode")
     page.click("#exit")
     page.wait_for_selector("#login:visible")
     assert not page.input_value("#key")
@@ -124,7 +162,7 @@ if __name__ == "__main__":
         worker.start()
         try:
             exercise(browser.new_page(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True), receiver)
-            print("OK · демо, вкладки, 5 размеров, повторный опрос, потеря BLE, сети и ЭБУ, остановка, выход")
+            print("OK · демо, вкладки, 5 размеров, повторный опрос, потеря BLE, сети и ЭБУ, повторная отправка, остановка, выход")
         finally:
             browser.close()
             receiver.shutdown()

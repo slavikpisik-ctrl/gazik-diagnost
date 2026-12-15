@@ -34,8 +34,9 @@ form button{background:var(--ink);color:white}
 #mode.caution{color:#ffce80}
 #stamp{color:#c4dcd8}
 #flow{font-weight:450;color:#c4dcd8;margin:17px 0 13px}
-#scan{background:var(--green);border:0;color:var(--ink)}
-#stop,#demo{background:transparent;border-color:#62827c;color:#fff}
+#retry{margin-bottom:8px}
+#retry,#scan{background:var(--green);border:0;color:var(--ink)}
+#retry:not([hidden]) + #scan,#stop,#demo{background:transparent;border-color:#62827c;color:#fff}
 #demo{border:none;font-weight:500;font-size:15px;padding-bottom:4px}
 #meters{display:grid;grid-template-columns:1.1fr 1fr 1fr;margin:20px 0 0}
 #meters div{display:flex;flex-direction:column;gap:3px;padding-left:14px;border-left:1px solid #456263}
