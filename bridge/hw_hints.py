@@ -13,6 +13,7 @@ import os
 import re
 import subprocess
 import sys
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import List, Optional, Tuple
 
@@ -271,9 +272,13 @@ PS_TRACE = (_UTF8 + "$all = Get-PnpDevice | Select-Object FriendlyName,Status,Cl
             "$e = $all | Where-Object { $_.FriendlyName -match "
             "'obd|elm ?327|vgate|icar|v-?link|veepeak|scanx|rokodil|rocodil|konnwei|viecar|carista' "
             "-or $_.InstanceId -match '^(USB|FTDIBUS).*VID_(1A86|0403|067B|10C4)' "
-            "-or $_.InstanceId -like 'BTHENUM\\{00001101*' }; "
+            "-or $_.InstanceId -like 'BTHENUM\\{00001101*' "
+            "-or ($_.Class -eq 'Ports' -and $_.InstanceId -like 'USB\\*') }; "
+            "$n = $all | Where-Object { $_.Present -and ($_.Status -ne 'OK' -or $_.Class -eq 'Ports' "
+            "-or $_.InstanceId -like 'USB\\VID_*' "
+            "-or $_.FriendlyName -match 'scanmatik|sm2|openport|tactrix|mongoose|vcx|j2534|passthru') }; "
             "$p = (pnputil /enum-drivers | Out-String); "
-            "@{dev=@($d); elm=@($e); drv=$p} | ConvertTo-Json -Compress -Depth 3")
+            "@{dev=@($d); elm=@($e); now=@($n); drv=$p} | ConvertTo-Json -Compress -Depth 3")
 
 
 def _trace_data(raw: str) -> dict:
@@ -351,15 +356,31 @@ def elm_lines(raw: str) -> List[str]:
     return out
 
 
-def adapter_trace(timeout: float = 15.0) -> Optional[Tuple[List[str], List[str]]]:
-    """(следы Сканматика, следы ELM327). None - не Windows или PowerShell не ответил."""
+@dataclass
+class Survey:
+    """Что Windows знает об адаптерах. answered=False - Windows не ответила вовремя: пусто не значит «нет»."""
+    answered: bool = False
+    usb: List[str] = field(default_factory=list)
+    hints: List[str] = field(default_factory=list)
+    scanmatik: List[str] = field(default_factory=list)
+    elm: List[str] = field(default_factory=list)
+
+
+def windows_survey(home: Optional[Path], *, j2534_ready: bool = False, timeout: float = 30.0) -> Optional[Survey]:
+    """Один опрос Windows на всё сразу: два PowerShell подряд на холодную не укладывались в 10 с.
+    None - не Windows."""
     if sys.platform != "win32":
         return None
     try:
         raw = _run_ps(PS_TRACE, timeout)
     except (OSError, subprocess.SubprocessError):
-        return None
-    return (trace_lines(raw), elm_lines(raw)) if raw.strip() else None
+        return Survey()
+    data = _trace_data(raw)
+    if "now" not in data:
+        return Survey()
+    now = [d for d in data.get("now") or [] if isinstance(d, dict)]
+    usb = [d for d in now if str(d.get("InstanceId", "")).upper().startswith("USB\\VID_")]
+    return Survey(True, usb_lines(usb), _windows_hints(now, home, j2534_ready), trace_lines(raw), elm_lines(raw))
 
 
 def windows_usb(timeout: float = 10.0, everything: bool = False) -> Optional[List[str]]:

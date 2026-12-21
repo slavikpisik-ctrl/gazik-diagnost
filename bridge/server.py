@@ -192,14 +192,12 @@ def adapters() -> str:
     from .transports import ble, elm327, j2534
 
     devices = j2534.list_devices()
-    with ThreadPoolExecutor(max_workers=3) as pool:      # поиски независимы: ждём самый долгий, а не сумму
+    with ThreadPoolExecutor(max_workers=2) as pool:      # поиски независимы: ждём самый долгий, а не сумму
         near_job = pool.submit(ble.list_devices) if ble.available() else None
-        pnp_job = pool.submit(hw_hints.windows_inventory, session.home, include_hints=True,
-                              j2534_ready=any(d["usable"] for d in devices))
-        trace_job = pool.submit(hw_hints.adapter_trace)
+        survey_job = pool.submit(hw_hints.windows_survey, session.home,
+                                 j2534_ready=any(d["usable"] for d in devices))
         near = near_job.result() if near_job else []
-        usb, hints = pnp_job.result()
-        trace = trace_job.result()
+        survey = survey_job.result()
 
     lines = ["ELM327 (COM-порты):"]
     ports = elm327.list_serial_ports()
@@ -213,10 +211,13 @@ def adapters() -> str:
     else:
         lines += [f"  {d['name'] or 'без имени'} - port='ble:{d['address']}'" for d in near if d["elm"]] or \
             [f"  {ble.strangers(near)}"]
-    if trace is not None:
+    if survey is not None:
         lines.append("ELM327 в Windows (сейчас и раньше):")
-        lines += [f"  {x}" for x in trace[1]] or ["  Windows не помнит ни одного: по USB не втыкали, "
-                                                  "по Bluetooth не сопрягали"]
+        if survey.answered:
+            lines += [f"  {x}" for x in survey.elm] or ["  следов нет: ни USB-переходника, ни сопряжённого Bluetooth "
+                                                        "(Bluetooth LE без сопряжения следов не оставляет)"]
+        else:
+            lines.append("  Windows не успела ответить - вызови adapters() ещё раз")
     lines.append("J2534:")
     for d in devices:
         fit = ("подходит" + (f" (через {d['dll_bits']}-битного помощника)" if d.get("helper") else "")
@@ -226,16 +227,16 @@ def adapters() -> str:
         lines.append(f"  '{d['name']}' ({d['vendor']}) - {fit}; драйвер {d['dll']}")
     if not devices:
         lines.append("  не найдено (нет драйвера или это не Windows)")
-    if hints:
+    if survey is not None and survey.hints:
         lines.append("Что поправить:")
-        lines += [f"  {h}" for h in hints]
-    if usb is not None:
+        lines += [f"  {h}" for h in survey.hints]
+    if survey is not None and survey.answered:
         lines.append("USB (что видит Windows, без встроенного железа ноутбука):")
-        lines += [f"  {u}" for u in usb] or ["  ничего - адаптер не дошёл до Windows (кабель, разъём USB, питание "
+        lines += [f"  {u}" for u in survey.usb] or ["  ничего - адаптер не дошёл до Windows (кабель, разъём USB, питание "
                                              "адаптера от OBD)"]
-    if trace is not None and any("scanmatik" in (d.get("vendor", "") + d.get("name", "")).lower() for d in devices):
+    if survey is not None and survey.answered and any("scanmatik" in (d.get("vendor", "") + d.get("name", "")).lower() for d in devices):
         lines.append("Сканматик в Windows:")
-        lines += [f"  {x}" for x in trace[0]] or ["  ни устройства, ни USB-драйвера Сканматика Windows не знает"]
+        lines += [f"  {x}" for x in survey.scanmatik] or ["  ни устройства, ни USB-драйвера Сканматика Windows не знает"]
     lines.append("Эмулятор (без машины): connect(adapter='sim') - выдуманная машина; "
                  "connect(adapter='sim', port='vw') - VW (или 'audi'); port='kia' - Kia; "
                  "port='leak' / 'pump' / 'lambda' / 'thermostat' / 'charging' / 'misfire' / 'catalyst' - типовые поломки; "
@@ -307,36 +308,37 @@ def _auto_transport(bitrate: int, proto: str) -> Transport:
                         "если COM-порта так и нет - это Bluetooth LE: отвяжи от телефона, мост найдёт его сам"
                         + ("" if ble.available() else " (нужен пакет bleak - запусти SETUP заново)") + ", "
                         "Сканматик/Openport - поставь драйвер J2534 и воткни в USB.")
-    raise ToolError(_unplugged_hint(notes) + _elm_hint(ports, near) +
+    from .hw_hints import windows_survey
+    survey = windows_survey(session.home, j2534_ready=any(n.startswith("J2534 ") for n in notes))
+    raise ToolError(_unplugged_hint(notes, survey) + _elm_hint(ports, near, survey) +
                     "Адаптер не найден. Проверено: " + "; ".join(notes))
 
 
-def _elm_hint(ports: List[dict], near: List[dict]) -> str:
+def _elm_hint(ports: List[dict], near: List[dict], survey) -> str:
     """Драйвер Сканматика стоит всегда, поэтому про ELM327 говорим отдельно: мастер мог подключить его."""
-    from .hw_hints import adapter_trace, windows_hints
     from .transports import ble
     if ports:
         return ""                                        # порты уже опрошены, причина - в «Проверено»
-    trace = adapter_trace()
-    known = trace[1] if trace else []
     text = "ELM327: COM-портов нет"
-    if known:
-        text += "; Windows помнит: " + "; ".join(known[:3])
-        broken = [h for h in windows_hints(home=session.home) if "ереходник" in h]
-        text += "".join(f". {h.rstrip('.')}" for h in broken[:1])
+    if survey is not None and survey.elm:
+        text += "; Windows помнит: " + "; ".join(survey.elm[:3])
+        text += "".join(f". {h.rstrip('.')}" for h in survey.hints if "ереходник" in h)
     if ble.available():
         text += f"; Bluetooth LE: {ble.LAST_ERROR or ble.strangers(near)}"
     return text + ". "
 
 
-def _unplugged_hint(notes: List[str]) -> str:
+def _unplugged_hint(notes: List[str], survey=None) -> str:
     """J2534 есть в Windows, но открыть нечего: адаптер не дошёл до USB. Сказать, что проверить руками."""
     j = [n for n in notes if n.startswith("J2534 ")]
     if not j or not any("не подключён к компьютеру" in n for n in j):
         return ""
-    from .hw_hints import windows_usb
-    usb = windows_usb() or []
-    seen = f" (на USB вижу только: {'; '.join(usb)})" if usb else " (на USB у ноута сейчас ничего внешнего)"
+    if survey is None or not survey.answered:
+        seen = ""
+    elif survey.usb:
+        seen = f" (на USB вижу только: {'; '.join(survey.usb)})"
+    else:
+        seen = " (на USB у ноута сейчас ничего внешнего)"
     return ("ДРАЙВЕР ЕСТЬ, АДАПТЕРА НЕТ: Windows не видит J2534-адаптер по USB" + seen + ". Проверь: адаптер "
             "в разъёме OBD машины и горит индикатор (питание от машины - если не горит, предохранитель "
             "прикуривателя/OBD, 16-й пин), USB-кабель прямо в ноут без хаба, другой порт или кабель "

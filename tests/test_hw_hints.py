@@ -158,9 +158,10 @@ def test_search_with_scanmatik_driver_still_reports_elm(monkeypatch, tmp_path):
     monkeypatch.setattr(ble, "available", lambda: True)
     monkeypatch.setattr(ble, "list_devices", lambda *a: near)
     monkeypatch.setattr(ble, "LAST_ERROR", "")
-    monkeypatch.setattr(hw_hints, "windows_inventory", lambda *a, **k: ([], []))
-    monkeypatch.setattr(hw_hints, "windows_hints", lambda **k: [])
-    monkeypatch.setattr(hw_hints, "adapter_trace", lambda *a: ([], hw_hints.elm_lines(ELM_TRACE)))
+    monkeypatch.setattr(hw_hints, "windows_survey", lambda *a, **k: hw_hints.Survey())
+    assert "Windows не успела ответить" in server.adapters()   # молчание - не «адаптера нет»
+    found = hw_hints.Survey(True, elm=hw_hints.elm_lines(ELM_TRACE))
+    monkeypatch.setattr(hw_hints, "windows_survey", lambda *a, **k: found)
     text = server.adapters()
     assert "«OBDII»" in text and "«Мой адаптер» ble:AA:BB:CC:DD:EE:01" in text
 
@@ -175,7 +176,25 @@ def test_search_with_scanmatik_driver_still_reports_elm(monkeypatch, tmp_path):
         def open(self):
             raise TransportError("адаптер не подключён к компьютеру")
     monkeypatch.setattr(j2534, "J2534Transport", Absent)
-    monkeypatch.setattr(hw_hints, "windows_usb", lambda: [])
     answer = server.connect()
     assert "ДРАЙВЕР ЕСТЬ, АДАПТЕРА НЕТ" in answer and "ELM327: COM-портов нет" in answer
     assert "«OBDII»" in answer and "«Мой адаптер»" in answer
+
+
+def test_one_windows_survey_feeds_every_section(monkeypatch):
+    ch340 = {"FriendlyName": "USB2.0-Serial", "Status": "Error", "Class": "", "Present": True,
+             "InstanceId": "USB\\VID_1A86&PID_7523\\1"}
+    answer = json.dumps({"dev": [{"FriendlyName": "SCANMATIK #1", "Present": False}], "elm": [ch340], "now": [ch340],
+                         "drv": ""})
+    calls = []
+    monkeypatch.setattr(hw_hints.sys, "platform", "win32")
+    monkeypatch.setattr(hw_hints, "_run_ps", lambda cmd, timeout: calls.append(cmd) or answer)
+    survey = hw_hints.windows_survey(None, j2534_ready=True)
+    assert len(calls) == 1 and survey.answered
+    assert "CH340" in survey.usb[0] and "CH340" in survey.hints[0] and "драйвера нет" in survey.elm[0]
+    assert "SCANMATIK #1" in survey.scanmatik[0]
+
+    def slow(cmd, timeout):
+        raise hw_hints.subprocess.TimeoutExpired(cmd, timeout)
+    monkeypatch.setattr(hw_hints, "_run_ps", slow)
+    assert not hw_hints.windows_survey(None).answered
