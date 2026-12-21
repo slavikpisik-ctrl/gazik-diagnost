@@ -30,6 +30,7 @@ TITLES = {
     "param_hunt": "Сопоставление параметров", "case_note": "Запись вывода по машине",
     "garage": "История мастерской", "car_info": "Сведения об автомобиле",
     "snapshot_list": "Поиск в архиве", "snapshot_review": "Просмотр замеров",
+    "vasya_report": "Разбор отчёта ВАСИ Диагност",
     "signals_find": "Поиск сигналов", "journal_tail": "Просмотр журнала", "share": "Обмен опытом",
     "block_catalog": "Каталог блоков", "service_find": "Подбор сервисной функции",
     "can_listen": "Прослушивание шины", "capture_start": "Начало записи шины",
@@ -77,15 +78,18 @@ class Activity:
                 pass  # Отказ журнала не прерывает диагностику.
 
     def start(self, name):
+        started = time.perf_counter()
         call = uuid4().hex
         self.write("action", TITLES.get(name, name), name, phase="start", call=call,
                    changing=name in CAR_CHANGING)
-        return call
+        return call, started
 
-    def end(self, name, call, result):
+    def end(self, name, operation, result):
+        call, started = operation
+        duration_ms = round((time.perf_counter() - started) * 1000)
         failed = result.startswith(("ОШИБКА", "НЕТ ОТВЕТА", "ЗАНЯТО", "ОТКАЗ"))
         self.write("error" if failed else "action", TITLES.get(name, name), summary(name, result),
-                   phase="end", call=call, changing=name in CAR_CHANGING)
+                   phase="end", call=call, changing=name in CAR_CHANGING, duration_ms=duration_ms)
 
     def background(self, job):
         if job is None:
@@ -97,6 +101,9 @@ class Activity:
             self.write("error" if job.error else "action", job.title,
                        job.error or ("Фоновая работа завершена" if finished else "Запущено в фоне"),
                        phase="end" if finished else "start", call=f"job-{job.started}")
+
+    def progress(self, job, detail):
+        self.write("action", job.title, detail, phase="progress", call=f"job-{job.started}")
 
 
 def tail(path, size=65536):
@@ -161,7 +168,16 @@ def exchange(row):
                         value = f"{label} {number:g} {unit}".strip()
                 descriptions.append(f"{addr} · {value}")
     detail = row.get("error") or ", ".join(descriptions) or "Нет ответа"
+    def hex_text(value):
+        return " ".join(value[i:i+2] for i in range(0, min(len(value), 96), 2)) + (" …" if len(value) > 96 else "")
+
+    # Скрываем идентификаторы машины и данные записи/доступа в обзорном окне.
+    show_body = header[0] in (1, 2, 3, 4, 6, 7, 10, 0x19, 0x21, 0x22, 0x3E) and not req.upper().startswith("22F1")
+    wire = [f"TX {row.get('tx', '')}  {hex_text(req) if show_body else hex_text(req[:2]) + ' …'}"]
+    for addr, payload in (a for a in answers if len(a) == 2):
+        wire.append(f"RX {addr}  {hex_text(payload) if show_body else '…'}")
     return dict(t=row["t"], category="bus", title=title, detail=str(detail)[:240],
+                wire="\n".join(wire),
                 tx=str(row.get("tx", "")), error=bool(row.get("error") or not descriptions or refused))
 
 
@@ -193,14 +209,22 @@ def snapshot(home: Path, selected=""):
                 event = exchange(row)
                 if event:
                     frames.append(event)
-    # Начатый внешний вызов остаётся виден во время коротких вложенных запросов.
     pending = {}
+    progress = {}
     for row in actions:
+        call = row.get("call")
         if row.get("phase") == "start":
-            pending[row.get("call")] = row
+            pending[call] = row
         elif row.get("phase") == "end":
-            pending.pop(row.get("call"), None)
-    current = next(reversed(pending.values()), None) if pending else None
+            pending.pop(call, None)
+        elif row.get("phase") == "progress":
+            progress[call] = row.get("detail", "")
+    current = next(reversed(pending.values()), None)
+    # При полной проверке этап остаётся виден, пока отдельные инструменты читают блоки.
+    for call, row in reversed(pending.items()):
+        if call in progress:
+            current = dict(row, detail=progress[call])
+            break
     latest = max(state["t"], max((f["t"] for f in frames), default=0))
     events = sorted(actions[-35:] + frames[-45:], key=lambda r: r["t"], reverse=True)
     return dict(streams=choices, stream=path.stem, state=state, events=events,

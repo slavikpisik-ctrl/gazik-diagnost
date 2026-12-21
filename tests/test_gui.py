@@ -106,7 +106,9 @@ def test_monitor_observes_separate_bridge(base):
     assert data["state"]["source"] == "MCP" and not data["state"]["attached"]
     assert data["current"] is None
     assert any(e.get("category") == "bus" and e.get("tx") for e in data["events"])
-    assert any(e.get("detail") == "obd_scan" for e in data["events"])
+    start = next(e for e in data["events"] if e.get("detail") == "obd_scan")
+    end = next(e for e in data["events"] if e.get("call") == start["call"] and e["phase"] == "end")
+    assert isinstance(end["duration_ms"], int) and end["duration_ms"] >= 0
     assert json.loads(get(base + "/api/state"))["connected"] is False
 
 
@@ -115,6 +117,40 @@ def test_monitor_shows_value_for_each_reply():
     row = exchange({"t": 4, "kind": "functional", "tx": "7DF", "req": "010C",
                     "resp": ["7E8:410C0FA0", "7E9:7F0111"]})
     assert "1000" in row["detail"] and "7E9 · отказ 11" in row["detail"] and row["error"]
+
+
+def test_monitor_shows_stage_while_full_check_waits_for_ecu(base, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from bridge import jobs
+
+    srv.connect("sim", "leak")
+    saw_stage = threading.Event()
+    resume = threading.Event()
+    original_scan = srv._obd_scan
+
+    def scan(t):
+        saw_stage.set()
+        assert resume.wait(10)
+        return original_scan(t)
+
+    monkeypatch.setattr(srv, "_obd_scan", scan)
+    monkeypatch.setattr(jobs, "ON_STATE", [srv.session.publish_state])
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        result = pool.submit(srv.full_check)
+        try:
+            assert saw_stage.wait(5)
+            srv.session.publish_state()
+            nested = srv.session.activity.start("read_dtcs")
+            current = json.loads(get(base + "/api/activity"))["current"]
+            srv.session.activity.end("read_dtcs", nested, "Ответ получен")
+            assert current["title"] == "полная проверка"
+            assert current["detail"] == "VIN, коды и готовность по OBD"
+        finally:
+            resume.set()
+        assert "== Разбор ==" in result.result(timeout=30)
+    data = json.loads(get(base + "/api/activity"))
+    assert data["current"] is None
+    assert any(e.get("phase") == "progress" and e["detail"] == "живые данные и разбор" for e in data["events"])
 
 
 def test_history_page_without_adapter(base):

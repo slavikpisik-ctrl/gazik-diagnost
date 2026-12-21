@@ -104,8 +104,8 @@ def discover(timeout: float = 1.5, targets: Tuple[str, ...] = ("255.255.255.255"
                 _, ptype, length = parse_header(data)
             except TransportError:
                 continue
-            if ptype == T_ANNOUNCE:
-                info = parse_announce(data[8:8 + length])
+            if ptype == T_ANNOUNCE and length == len(data) - 8:
+                info = parse_announce(data[8:])
                 if info:
                     info["ip"] = ip
                     found[(ip, info["addr"])] = info
@@ -144,6 +144,10 @@ class DoipTransport(Transport):
                 raise TransportError("DoIP: машина в сети не найдена. Кабель ENET/DoIP с линией активации "
                                      "(пин 8), зажигание включено, у сетевой карты ноутбука адрес получен "
                                      "(DHCP или 169.254.x.x)? Можно указать адрес: connect('doip', '169.254.x.x')")
+            hosts = sorted({car["ip"] for car in cars})
+            if len(hosts) > 1:
+                raise TransportError("DoIP: найдено несколько шлюзов — " + ", ".join(hosts[:8]) +
+                                     ". Укажи IP нужной машины в connect(adapter='doip', port='IP').")
             host = cars[0]["ip"]
             self.vin, self.entity = cars[0].get("vin", ""), cars[0].get("addr", 0)
         try:

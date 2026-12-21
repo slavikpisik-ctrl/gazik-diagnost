@@ -15,6 +15,7 @@ import os
 import sys
 import re
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import quote_from_bytes
 from typing import Dict, List, Optional, Tuple
@@ -101,13 +102,13 @@ def _safe(fn=None, *, lock: bool = True):
         @functools.wraps(fn)
         def observed(*args, **kwargs):
             activity = session.activity
-            call = activity.start(fn.__name__)
+            operation = activity.start(fn.__name__)
             try:
                 result = wrapper(*args, **kwargs)
             except Exception:
-                activity.end(fn.__name__, call, "ОШИБКА: вызов прерван")
+                activity.end(fn.__name__, operation, "ОШИБКА: вызов прерван")
                 raise
-            activity.end(fn.__name__, call, result)
+            activity.end(fn.__name__, operation, result)
             return result
         return observed
     return deco(fn) if fn is not None else deco
@@ -208,9 +209,10 @@ def adapters() -> str:
                  "зажигание включено, телефон от него отключён?"]
     lines.append("J2534:")
     devices = j2534.list_devices()
+    from .hw_hints import windows_inventory
+    usb, hints = windows_inventory(session.home, include_hints=not devices)
     if not devices:
-        from .hw_hints import windows_hints
-        lines += [f"  {h}" for h in windows_hints()]
+        lines += [f"  {h}" for h in hints]
     for d in devices:
         fit = ("подходит" + (f" (через {d['dll_bits']}-битного помощника)" if d.get("helper") else "")
                if d["usable"] else
@@ -219,8 +221,6 @@ def adapters() -> str:
         lines.append(f"  '{d['name']}' ({d['vendor']}) - {fit}; драйвер {d['dll']}")
     if not devices:
         lines.append("  не найдено (нет драйвера или это не Windows)")
-    from .hw_hints import windows_usb
-    usb = windows_usb()
     if usb is not None:
         lines.append("USB (что видит Windows, без встроенного железа ноутбука):")
         lines += [f"  {u}" for u in usb] or ["  ничего - адаптер не дошёл до Windows (кабель, разъём USB, питание "
@@ -293,7 +293,7 @@ def _auto_transport(bitrate: int, proto: str) -> Transport:
                 notes.append(f"BLE {d['name'] or d['address']}: {exc}")
     if not notes:
         from .hw_hints import windows_hints
-        hints = windows_hints()
+        hints = windows_hints(home=session.home)
         raise ToolError("Адаптер не найден: к ноутбуку не подключено ни одного. " +
                         (" ".join(hints) + " " if hints else "") +
                         "ELM327 USB - воткни в USB; "
@@ -490,7 +490,7 @@ def _status_body() -> str:
         seen += [f"{p['port']} ({p['description'] or 'COM-порт'})" for p in elm327.list_serial_ports()]
         if not seen:
             from .hw_hints import windows_hints
-            hints = windows_hints()
+            hints = windows_hints(home=session.home)
             from . import extras
             ble_note = extras.describe("bleak")
             return ("Адаптер не подключён и не виден: ни J2534, ни COM-портов. " +
@@ -523,15 +523,55 @@ def _obd(transport: Transport, payload: bytes, timeout: float = 1.0) -> List[Tup
 @server.tool(annotations=READ)
 @_safe
 def obd_scan() -> str:
-    """Стандартный OBD-II (работает на любой марке): VIN, лампа, ошибки двигателя."""
-    t = session.need()
-    first = _obd(t, b"\x01\x00", 1.5)
+    """Стандартный OBD-II для любой марки. VIN, лампа, коды и блоки без полного ответа."""
+    return _obd_scan(session.need())[0]
+
+
+@dataclass
+class _ObdBasics:
+    visit: Optional[Path]
+    vin: Optional[str]
+    codes: Dict[int, List[str]]
+
+
+def _obd_scan_pid_pages(t: Transport, first: List[Tuple[int, bytes]]) -> Dict[int, Dict[int, set[int]]]:
+    pages: Dict[int, Dict[int, set[int]]] = {}
+    replies = first
+    for base in (0x00, 0x20, 0x40, 0x60):
+        continues = False
+        for cid, payload in replies:
+            if len(payload) < 6 or not payload.startswith(bytes([0x41, base])):
+                continue
+            supported = set(obd2.supported_pids(base, payload[2:6]))
+            pages.setdefault(cid, {}).setdefault(base, set()).update(supported)
+            continues |= base + 0x20 in supported
+        if not continues or base == 0x60:
+            break
+        replies = _obd(t, bytes([0x01, base + 0x20]))
+    return pages
+
+
+def _obd_pid_possible(pid: int, pages: Dict[int, set[int]]) -> bool:
+    """При неизвестной странице оставляем запрос, если блок объявил продолжение."""
+    base = (pid - 1) & ~0x1F
+    if base in pages:
+        return pid in pages[base]
+    for previous in range(base - 0x20, -1, -0x20):
+        if previous in pages:
+            return previous + 0x20 in pages[previous]
+    return True
+
+
+def _obd_scan(t: Transport) -> Tuple[str, Optional[_ObdBasics]]:
+    first = [(cid, p) for cid, p in _obd(t, b"\x01\x00", 1.5) if len(p) >= 6 and p.startswith(b"\x41\x00")]
     if not first:
         return ("На общий OBD-II никто не ответил. Проверь зажигание. "
-                "(Электромобили и машины до ~2001 г. могут не отвечать вовсе.)")
+                "(Электромобили и машины до ~2001 г. могут не отвечать вовсе.)"), None
     ecus = sorted({cid for cid, _ in first})
     lines: List[str] = []
-    vin = obd2.decode_vin([p for _, p in _obd(t, b"\x09\x02", 2.0)], t.is_can)
+    vin = session.vin if t is session.transport else None
+    if not vin:
+        vin = obd2.decode_vin([p for _, p in _obd(t, b"\x09\x02", 2.0)], t.is_can)
     brand, folder = obd2.brand_from_vin(vin)
     has_dict = folder in available_brands(session.home)
     hint = f"словарь марки: {folder}" if has_dict else "словаря этой марки пока нет"
@@ -561,34 +601,53 @@ def obd_scan() -> str:
                          f"(garage(brand='{folder}', about='мотор или модель')).")
     if t.is_can:
         lines.append("Блоки, отвечающие на OBD: " + ", ".join(f"{e:03X}" for e in ecus))
-    not_ready_total, not_ready_names = 0, []
+    observed_ecus = set(ecus)
+    readiness: Dict[int, Tuple[int, List[str]]] = {}
     for cid, payload in _obd(t, b"\x01\x01"):
+        if not payload.startswith(b"\x41\x01"):
+            continue
         st = obd2.decode_monitor_status(payload[2:])
         if st and st.get("diesel"):
             session.write_journal({"t": time.time(), "kind": "fuel", "type": "diesel", "how": "OBD 01 01"})
         if st:
+            observed_ecus.add(cid)
             who = f"блок {cid:03X}: " if len(ecus) > 1 else ""
             lines.append(f"{who}лампа неисправности {'ГОРИТ' if st['mil'] else 'не горит'}, "
                          f"кодов по счётчику: {st['dtc_count']}")
             nr = len(st.get("not_ready_common", [])) + int(st.get("not_ready_other", 0))
-            if nr > not_ready_total:
-                not_ready_total, not_ready_names = nr, list(st.get("not_ready_common", []))
+            readiness[cid] = (nr, list(st.get("not_ready_common", [])))
     all_codes: List[str] = []
+    complete_codes: Dict[int, List[str]] = {}
     for mode, title in ((0x03, "Сохранённые"), (0x07, "Ожидающие"), (0x0A, "Постоянные")):
-        codes: List[str] = []
-        for _, payload in _obd(t, bytes([mode])):
-            codes += obd2.decode_dtc_payload(payload, t.is_can)
-        codes = sorted(set(codes))
+        replies = _obd(t, bytes([mode]))
+        matching = [(cid, p) for cid, p in replies if p[:1] == bytes([mode + 0x40])]
+        observed_ecus.update(cid for cid, _ in matching)
+        codes = list(dict.fromkeys(code for _, payload in matching
+                                   for code in obd2.decode_dtc_payload(payload, t.is_can)))
+        positive = {cid for cid, payload in matching
+                    if not t.is_can or len(payload) >= 2 and len(payload) >= 2 + 2 * payload[1]}
         if mode in (0x03, 0x07):
             all_codes += codes
-        if not codes:
-            lines.append(f"{title} коды: нет")
-        else:
+            if positive.issuperset(ecus):
+                complete_codes[mode] = codes
+        if codes:
             lines.append(f"{title} коды ({len(codes)}):")
-            lines += [f"  {dtc_text.with_text(c)}" for c in codes]
+            lines += [f"  {dtc_text.with_text(c)}" for c in sorted(codes)]
+        elif positive:
+            lines.append(f"{title} коды: нет в полученных ответах")
+        else:
+            status = "блоки не дали полного положительного ответа" if replies else "ответов не было"
+            lines.append(f"{title} коды: {status}")
+        missing = sorted(set(ecus) - positive)
+        if t.is_can and missing and (positive or codes):
+            lines.append("  Без полного ответа: " + ", ".join(f"{cid:X}" for cid in missing))
     all_codes = sorted(set(all_codes))
+    pages = _obd_scan_pid_pages(t, first)
+    observed_ecus.update(pages)
 
     def _per(pid: int) -> Dict[int, float]:
+        if t.is_can and not any(_obd_pid_possible(pid, pages.get(cid, {})) for cid in observed_ecus):
+            return {}
         res: Dict[int, float] = {}
         for cid, d in _pid_per_ecu(t, pid, 1.0):
             got = obd2.decode_pid(pid, d)
@@ -608,16 +667,18 @@ def obd_scan() -> str:
         cleared.append(f"{_ecu_name(cid)} - " + ", ".join(parts))
     if cleared:
         lines.append("Ошибки последний раз стирали: " + "; ".join(cleared) + ".")
-    # «недавно стёрты» - если хоть один блок так говорит (раньше смотрели первый ответивший)
-    worst = min(dist, key=lambda c: dist[c]) if dist else None
-    warn, reasons = obd2.cleared_assess(dist.get(worst) if worst is not None else None,
-                                        warm.get(worst) if worst is not None else (min(warm.values()) if warm else None),
-                                        min(mins.values()) if mins else None, not_ready_total)
-    if warn and worst is not None and len(dist) > 1:
-        reasons = [f"{_ecu_name(worst)}: " + r if i == 0 else r for i, r in enumerate(reasons)]
-    if warn:
-        nr = f"; мониторы не готовы: {', '.join(not_ready_names)}" if not_ready_names else ""
-        lines.append("ВНИМАНИЕ: коды, похоже, недавно стёрты (" + ", ".join(reasons) + nr + "). "
+    reset_evidence = []
+    for cid in sorted(set(dist) | set(warm) | set(mins)):
+        count, names = readiness.get(cid, (0, []))
+        warn, reasons = obd2.cleared_assess(dist.get(cid), warm.get(cid), mins.get(cid), count)
+        if warn:
+            if names:
+                reasons.append("мониторы не готовы: " + ", ".join(names))
+            label = f"{_ecu_name(cid)}: " if len(observed_ecus) > 1 else ""
+            reset_evidence.append(label + ", ".join(reasons))
+    not_ready_total = max((count for count, _ in readiness.values()), default=0)
+    if reset_evidence:
+        lines.append("ВНИМАНИЕ: коды, похоже, недавно стёрты (" + "; ".join(reset_evidence) + "). "
                      "Неисправность может быть временно скрыта - так бывает при подборе б/у или после "
                      "чужого сервиса. Чтобы блоки снова показали всё: проехать цикл готовности "
                      "(холодный пуск, прогрев, город+трасса, разгон и торможение двигателем) и "
@@ -631,22 +692,16 @@ def obd_scan() -> str:
         if cn:
             lines.append("Выводы по этим кодам (марка/форумы):")
             lines += [f"  - {_exp.note_text(n)}" for n in cn]
-    pids: List[int] = []
-    base = 0x00
-    payloads = first
-    while payloads and base <= 0x60:
-        got = [p for _, p in payloads if len(p) >= 6 and p[1] == base]
-        if not got:
-            break
-        here = obd2.supported_pids(base, got[0][2:6])
-        pids += here
-        if base + 0x20 not in here:
-            break
-        base += 0x20
-        payloads = _obd(t, bytes([0x01, base]))
-    lines.append(f"Поддерживаемых параметров живых данных: {len([p for p in pids if p % 0x20])}")
+    pids = {}
+    for cid, masks in pages.items():
+        total = sum(pid % 0x20 != 0 for block in masks.values() for pid in block)
+        missing_page = any(base + 0x20 in block and base + 0x20 not in masks for base, block in masks.items())
+        pids[cid] = f"{total} (часть списка)" if missing_page else str(total)
+    ordered = sorted(pids, key=lambda cid: (cid != 0x7E8, cid))
+    live = ", ".join(f"{_ecu_name(cid)} — {pids[cid]}" for cid in ordered) if len(ordered) > 1 else pids[ecus[0]]
+    lines.append(f"Поддерживаемых параметров живых данных: {live}")
     lines.append(_volts(t))
-    return "\n".join(lines)
+    return "\n".join(lines), _ObdBasics(session.journal_path, vin, complete_codes)
 
 
 @server.tool(annotations=READ)
@@ -656,19 +711,26 @@ def obd_live(pids: str = "") -> str:
 
     pids: номера параметров в hex через запятую, например '0C,0D,05'.
           Пусто - основной набор (обороты, скорость, температуры, коррекции...).
+    Для двигателя 7E8 полный список поддерживаемых PID используется повторно в этом подключении.
     """
     t = session.need()
     wanted = [int(x, 16) for x in pids.replace(" ", "").split(",") if x] or obd2.DEFAULT_LIVE
-    try:                                    # адресно блоку мотора и по 6 PID за запрос - быстрее
-        reader: Optional[_EngineReader] = _EngineReader(t)
-        got = reader.read([p for p in wanted if p in reader.supported])
-    except (ToolError, TransportError):
-        got = {}
+    got: Dict[int, bytes] = {}
+    if not session.obd_functional_mode01:
+        try:                                # адресно блоку мотора и по 6 PID за запрос - быстрее
+            reader = _EngineReader(t, reuse_map=True)
+            if not reader.functional_mode01:
+                got = reader.read([p for p in wanted if p in reader.supported])
+        except (ToolError, TransportError):
+            pass
+        if not got:
+            session.obd_pid_map = None
     lines = []
     for pid in wanted:
         data = got.get(pid)
         others: List[Tuple[int, bytes]] = []
-        if data is None:                    # общий запрос: отвечают и мотор, и коробка - мотор первым
+        if data is None or session.obd_functional_mode01:
+            # В общем режиме сохраняем ответы мотора и остальных блоков.
             per = _pid_per_ecu(t, pid, 0.4)
             data = per[0][1] if per else None
             others = [(cid, d) for cid, d in per[1:] if d != data]
@@ -994,32 +1056,49 @@ class _EngineReader:
     """Быстрый опрос блока двигателя: адресно (не общим запросом) и по нескольку PID за раз.
     Общий запрос ждёт ответов всех блоков до конца таймаута - для теста смеси это слишком медленно."""
 
-    def __init__(self, t: Transport) -> None:
+    def __init__(self, t: Transport, *, reuse_map: bool = False) -> None:
         self.t = t
-        answers = [(cid, p) for cid, p in _obd(t, b"\x01\x00", 0.4) if p[:2] == b"\x41\x00"]
-        if not answers:
-            raise ToolError("блок двигателя не отвечает на OBD (01 00): зажигание включено, мотор заведён?")
-        ecus = sorted({cid for cid, _ in answers})
-        self.ecu = 0x7E8 if 0x7E8 in ecus else ecus[0]
+        cacheable = reuse_map and t.is_can and session.transport is t
+        cached = session.obd_pid_map if cacheable else None
+        first = None
+        if cached is not None:
+            self.ecu, saved_pids = cached
+        else:
+            answers = [(cid, p) for cid, p in _obd(t, b"\x01\x00", 0.4) if p[:2] == b"\x41\x00"]
+            if not answers:
+                raise ToolError("блок двигателя не отвечает на OBD (01 00): зажигание включено, мотор заведён?")
+            self.ecu, first = min(answers, key=lambda answer: (answer[0] != 0x7E8, answer[0]))
+            saved_pids = frozenset()
         self.tx = obd2.physical_tx(self.ecu) if t.is_can else None
+        self.functional_mode01 = session.transport is t and self.ecu in session.obd_functional_mode01
         self.multi = self.tx is not None
-        self.supported: set = set()
-        first = next(p for cid, p in answers if cid == self.ecu)
+        self.supported: set[int] = set(saved_pids)
+        if cached is not None:
+            return
         for base in (0x00, 0x20, 0x40, 0x60):             # 61-80 - дизельные задание/факт
             payload = first if base == 0 else self._one(bytes([0x01, base]))
-            if payload is None or len(payload) < 6 or payload[1] != base:
+            if payload is None or len(payload) < 6 or payload[:2] != bytes([0x41, base]):
                 break
             sup = obd2.supported_pids(base, payload[2:6])
             self.supported.update(sup)
-            if base + 0x20 not in sup:
+            if base == 0x60 or base + 0x20 not in sup:
+                if cacheable and self.ecu == 0x7E8 and not self.functional_mode01:
+                    session.obd_pid_map = (self.ecu, frozenset(self.supported))
                 break
 
     def _one(self, req: bytes) -> Optional[bytes]:
-        if self.tx is not None:
+        if self.tx is not None and not (req[0] == 0x01 and self.functional_mode01):
             try:
-                return self.t.request(self.tx, self.ecu, req, 0.5)
+                reply = self.t.request(self.tx, self.ecu, req, 0.5)
             except (NoResponse, TransportError):
                 return None
+            if len(req) != 2 or req[0] != 0x01 or reply[:3] != b"\x7F\x01\x11":
+                return reply
+            # UAES на Changan принимает этот сервис на общем адресе. Молчание или отказ
+            # на пачку PID сами по себе не говорят о поддержке адресного чтения.
+            self.functional_mode01 = True
+            if session.transport is self.t:
+                session.obd_functional_mode01.add(self.ecu)
         return next((p for cid, p in _obd(self.t, req, 0.4) if cid == self.ecu), None)
 
     def read(self, pids: List[int]) -> Dict[int, bytes]:
@@ -1028,14 +1107,14 @@ class _EngineReader:
             for i in range(0, len(pids), 6):
                 batch = pids[i:i + 6]
                 got = obd2.parse_multi_pid(self._one(bytes([0x01]) + bytes(batch)), batch)
+                if got:
+                    out.update(got)
                 if got is None or len(got) < len(batch):
                     self.multi = False             # блок не умеет по нескольку - дальше по одному
-                    out = {}
                     break
-                out.update(got)
-            else:
-                return out
         for pid in pids:
+            if pid in out:
+                continue
             resp = self._one(bytes([0x01, pid]))
             if resp and len(resp) >= 3 and resp[0] == 0x41 and resp[1] == pid:
                 out[pid] = resp[2:]
@@ -1499,7 +1578,7 @@ def ve_test(displacement_l: float = 0, seconds: float = 40, turbo: str = "auto",
 
 
 @server.tool(annotations=READ)
-@_safe
+@_safe(lock=False)
 def diesel_test(seconds: float = 40, record: str = "") -> str:
     """Дизельный тест (common rail): задание против факта ПОД НАГРУЗКОЙ - давление в рампе, наддув,
     геометрия турбины, EGR (OBD PID 6D/70/71/69). Находит причину «плохо едет / нет тяги»:
@@ -1507,28 +1586,62 @@ def diesel_test(seconds: float = 40, record: str = "") -> str:
     утечки после турбины, геометрия, EGR. Только чтение.
     ЭТО ЗАЕЗД: перед вызовом скажи мастеру - мотор прогрет, пустая дорога или стенд, по ПДД, за
     ноутбуком не водитель; 3-я передача с ~1500 об/мин педаль в пол до ~3500, потом отпустить.
-    seconds: до 50. record: разобрать прошлую запись (logs/live/*_diesel.csv).
+    seconds: до 50. record: разобрать прошлую запись из logs/live без ожидания адаптера.
+    Адрес ответа блока сохраняется в новых CSV и виден при разборе. Отчёт показывает, где мало пар для оценки.
+    CSV для разбора содержит rpm и pedal или load. Десятичные значения можно записывать через точку или запятую.
     Старые дизели (EDC15/16 на K-line) задание по OBD не дают - тогда мост так и скажет.
     """
     import csv
-    import datetime as dt
+    from math import isfinite
     folder = session.home / "logs" / "live"
     keys = ["rpm", "load", "pedal", "map", "baro", "ect", "rail_cmd", "rail", "rail_only", "boost_cmd",
             "boost", "vgt_cmd", "vgt", "egr_cmd", "egr"]
     if record.strip():
-        path = folder / record.strip()
-        if not path.is_file():
-            path = folder / (record.strip() + ".csv")
+        path = Path(record.strip())
+        if not path.is_absolute():
+            path = (session.home if path.parts[:2] == ("logs", "live") else folder) / path
+        if not path.suffix:
+            path = path.with_suffix(".csv")
+        path = path.resolve()
+        if path.parent != folder.resolve() or path.suffix.lower() != ".csv":
+            raise ToolError("укажи CSV из logs/live")
         if not path.is_file():
             raise ToolError(f"записи '{record}' нет в logs/live")
         rows: List[Dict[str, float]] = []
-        with path.open(encoding="utf-8") as fh:
-            for rec in csv.DictReader(fh, delimiter=";"):
-                row = {k: float(v) for k, v in rec.items() if k in keys and v not in (None, "")}
+        ecus = set()
+        with path.open(encoding="utf-8-sig", newline="") as fh:
+            reader = csv.DictReader(fh, delimiter=";")
+            columns = set(reader.fieldnames or [])
+            if "rpm" not in columns or not columns.intersection({"pedal", "load"}):
+                raise ToolError("для разбора нужен CSV дизельного теста со столбцом rpm и pedal или load. "
+                                "Для сырых групп KWP/TP2.0 сначала сверь поля и единицы со штатным сканером")
+            for rec in reader:
+                try:
+                    row = {k: float(v.strip().replace(",", ".")) for k, v in rec.items()
+                           if (k in keys or k == "t") and v is not None and v.strip()}
+                except ValueError:
+                    raise ToolError(f"в CSV дизельного теста нечитаемое число в строке {reader.line_num}") from None
+                if not all(isfinite(value) for value in row.values()):
+                    raise ToolError(f"в CSV дизельного теста неконечное число в строке {reader.line_num}")
                 if row:
                     rows.append(row)
+                if any(key != "t" for key in row):
+                    ecu = (rec.get("ecu") or "").strip().upper()
+                    if ecu and not re.fullmatch(r"[0-9A-F]{1,8}", ecu):
+                        raise ToolError("в CSV неверный адрес ответа блока OBD")
+                    ecus.add(ecu)
+        if len(ecus) > 1:
+            raise ToolError("в CSV разные адреса блока или часть адресов пропущена. Укажи запись одного блока")
         res = diesel_mod.analyse(rows)
-        return diesel_mod.report(res) + f"\nИз записи: {path.name}"
+        return diesel_mod.report(res, next(iter(ecus), "")) + f"\nИз записи: {path.name}"
+    result = locked(session.io, lambda: _diesel_run(seconds, folder, keys), IO_WAIT)
+    return "ЗАНЯТО: " + _busy_text() if result is BUSY else result
+
+
+def _diesel_run(seconds: float, folder: Path, keys: List[str]) -> str:
+    import csv
+    import datetime as dt
+
     t = session.need()
     if _tp20(t):
         raise ToolError("в режиме TP2.0 общего OBD нет - задание/факт только в параметрах блока (live_record)")
@@ -1545,27 +1658,28 @@ def diesel_test(seconds: float = 40, record: str = "") -> str:
     clock = getattr(t, "sim_clock", time.monotonic)
     pause = getattr(t, "sim_sleep", time.sleep)
     rows = []
-    stamps: List[float] = []
     t0 = clock()
     while clock() - t0 < seconds:
         row: Dict[str, float] = {}
         for pid, data in reader.read(pids).items():
             row.update(diesel_mod.decode(pid, data))
         if row:
+            row["t"] = clock() - t0
             rows.append(row)
-            stamps.append(clock() - t0)
         pause(0.1)
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / f"{dt.datetime.now():%Y%m%d_%H%M%S}_diesel.csv"
+    ecu = f"{reader.ecu:X}" if reader.ecu else ""
     with path.open("w", encoding="utf-8", newline="") as fh:
         w = csv.writer(fh, delimiter=";")
-        w.writerow(["t"] + keys)
-        for ts, row in zip(stamps, rows):
-            w.writerow([f"{ts:.2f}"] + [f"{row[k]:.2f}" if k in row else "" for k in keys])
+        w.writerow(["t", "ecu", *keys])
+        for row in rows:
+            values = [f"{row[k]:.2f}" if k in row else "" for k in keys]
+            w.writerow([f"{row['t']:.2f}", ecu, *values])
     res = diesel_mod.analyse(rows)
     session.write_journal({"t": time.time(), "kind": "diesel_test", "text": res["verdict"],
-                           "verdicts": res.get("codes", [])})
-    return diesel_mod.report(res) + f"\nЗапись: logs/live/{path.name}"
+                           "verdicts": res["codes"], "confirmed": res["confirmed"], "ecu": ecu})
+    return diesel_mod.report(res, ecu) + f"\nЗапись: logs/live/{path.name}"
 
 
 @server.tool(annotations=LOCAL_WRITE)
@@ -1991,6 +2105,20 @@ def _visit_summary(path):
 
 @server.tool(annotations=READ)
 @_safe(lock=False)
+def vasya_report(name: str = "", module: str = "", report_text: str = "") -> str:
+    """Разобрать текстовый отчёт ВАСИ Диагност или VCDS без подключения к адаптеру.
+
+    Показать по блокам номера железа и ПО, ошибки и сохранённые параметры стоп-кадра.
+    По умолчанию ищет последний текстовый отчёт в стандартных папках сканера и logs/vasya.
+    name: имя файла .txt из этих папок. report_text: текст отчёта, вставленный в чат.
+    module: адрес блока (01 — двигатель, 02 — коробка), пусто — все.
+    """
+    from .vasya import read_report
+    return read_report(session.home, name, module, report_text)
+
+
+@server.tool(annotations=READ)
+@_safe(lock=False)
 def snapshot_list(query: str = "", limit: int = 20) -> str:
     """Найти сохранённые диагностики по VIN или его части, жалобе, дате в имени (ГГГГММДД) и коду. Работает без адаптера."""
     rows, skipped = history.listing(session.home / "logs" / "diag", query, limit)
@@ -2006,7 +2134,8 @@ def snapshot_list(query: str = "", limit: int = 20) -> str:
 @server.tool(annotations=READ)
 @_safe(lock=False)
 def snapshot_review(name: str, before: str = "") -> str:
-    """Открыть прошлый замер без машины. Передай before для сравнения кодов и общих датчиков двух снимков одной машины."""
+    """Открыть прошлый замер без машины. Показывает коды, живые данные и сохранённый стоп-кадр.
+    Передай before для сравнения кодов и общих датчиков двух снимков одной машины."""
     folder = session.home / "logs" / "diag"
     snap = history.read(folder, name)
     if before.strip():
@@ -2020,6 +2149,9 @@ def snapshot_review(name: str, before: str = "") -> str:
         value = snap.get(pid)
         if value is not None:
             lines.append(f"{label}: {value:g} {unit}")
+    if snap.freeze_code or snap.freeze:
+        from .diagnose import freeze_text
+        lines.append(freeze_text(snap))
     return "\n".join(line for line in lines if line)
 
 
@@ -2127,13 +2259,14 @@ def _full_check_run(symptoms: str, brand: str, job: Optional["FullCheckJob"] = N
 
     def stage(text: str) -> None:
         if job is not None:
-            job.stage = text
             if job.stop_event.is_set():
                 raise ToolError("проверку остановили")
+            job.stage = text
+            session.activity.progress(job, text)
 
     if session.transport is None:
         stage("подключение к адаптеру")
-        conn = connect()
+        conn = connect(auto_check="no")
         if not conn.startswith("Подключено"):
             return conn
         parts.append(conn)
@@ -2143,7 +2276,10 @@ def _full_check_run(symptoms: str, brand: str, job: Optional["FullCheckJob"] = N
         parts.append("== Ошибки всех блоков (старый VAG, TP2.0) ==\n" + read_dtcs("vag", "all"))
     else:
         stage("VIN, коды и готовность по OBD")
-        scan = obd_scan()
+        scan_result = locked(session.io, lambda: _obd_scan(session.need()), IO_WAIT)
+        if scan_result is BUSY:
+            raise ToolError(_busy_text())
+        scan, basics = scan_result
         parts.append("== Машина и общий OBD ==\n" + scan)
         found = re.search(r"словарь марки: ([\w-]+)\)", scan)
         brand = brand.strip() or (found.group(1) if found else "")
@@ -2156,7 +2292,10 @@ def _full_check_run(symptoms: str, brand: str, job: Optional["FullCheckJob"] = N
             parts.append("== Ошибки блоков ==\nМарка по VIN не определилась: укажи brand, "
                          "или найди блоки без словаря - find_modules().")
         stage("живые данные и разбор")
-        parts.append("== Разбор ==\n" + diagnose(symptoms, "idle"))
+        report = locked(session.io, lambda: _diagnose(symptoms, "idle", "", basics), IO_WAIT)
+        if report is BUSY:
+            raise ToolError(_busy_text())
+        parts.append("== Разбор ==\n" + report)
     parts.append(f"(проверка заняла {time.monotonic() - started:.0f} с)")
     return "\n\n".join(parts)
 
@@ -2220,7 +2359,7 @@ def first_contact(brand: str = "") -> str:
                    "SETUP.bat ещё раз (он подстроит мост под драйвер) и перезапусти Claude")
     # 2. подключение
     if session.transport is None:
-        conn = connect()
+        conn = connect(auto_check="no")
         out.append("2. " + conn.splitlines()[0])
         if not conn.startswith("Подключено"):
             fails.append("подключение")
@@ -2368,6 +2507,10 @@ def diagnose(symptoms: str = "", stage: str = "idle", compare_with: str = "") ->
     Коды других блоков (ABS, коробка...) этот разбор не видит: добавь их через
     read_dtcs марки и учти сам. Итог для человека: причина + план, коротко.
     """
+    return _diagnose(symptoms, stage, compare_with)
+
+
+def _diagnose(symptoms: str, stage: str, compare_with: str, basics: Optional[_ObdBasics] = None) -> str:
     from . import diagnose as dg
 
     t = session.need()
@@ -2376,9 +2519,18 @@ def diagnose(symptoms: str = "", stage: str = "idle", compare_with: str = "") ->
         raise ValueError("режим снимка: idle, 2500 или off")
     snap = dg.Snapshot(ts=time.time(), stage=stage, symptoms=symptoms,
                        visit=session.journal_path.name if session.journal_path else "")
-    vin = obd2.decode_vin([p for _, p in _obd(t, b"\x09\x02", 2.0)], t.is_can)
+    if basics is not None and basics.visit != session.journal_path:
+        raise ToolError("адаптер переподключили во время проверки")
+    vin = (basics.vin if basics is not None else None) or session.vin
+    if not vin:
+        vin = obd2.decode_vin([p for _, p in _obd(t, b"\x09\x02", 2.0)], t.is_can)
+        if vin:
+            session.vin = vin
     snap.vin = vin or ""
     for mode, target in ((0x03, snap.stored), (0x07, snap.pending)):
+        if basics is not None and mode in basics.codes:
+            target.extend(basics.codes[mode])
+            continue
         for _, payload in _obd(t, bytes([mode])):
             target += [c for c in obd2.decode_dtc_payload(payload, t.is_can) if c not in target]
     for pid, data in _snapshot_pids(t).items():
@@ -2388,19 +2540,21 @@ def diagnose(symptoms: str = "", stage: str = "idle", compare_with: str = "") ->
         decoded = obd2.decode_pid(pid, data)
         if decoded is not None:
             snap.live[f"{pid:02X}"] = float(decoded[1])
-    if snap.stored:                                      # стоп-кадр: условия записи кода
-        for _, payload in _obd(t, b"\x02\x02\x00", 0.4):
-            if len(payload) >= 5 and payload[:2] == b"\x42\x02" and payload[3:5] != b"\x00\x00":
-                snap.freeze_code = dtc2_to_sae(payload[3], payload[4])
-            break
-        if snap.freeze_code:
+    if snap.stored:
+        frames = [(cid, p) for cid, p in _obd(t, b"\x02\x02\x00", 0.4)
+                  if len(p) >= 5 and p.startswith(b"\x42\x02\x00") and p[3:5] != b"\x00\x00"]
+        if frames:
+            ecu, payload = min(frames, key=lambda answer: (answer[0] != 0x7E8, answer[0]))
+            snap.freeze_code = dtc2_to_sae(payload[3], payload[4])
+            snap.freeze_ecu = ecu if t.is_can else None
             for pid in (0x0C, 0x04, 0x05, 0x06, 0x07, 0x0D, 0x0B):
-                for _, payload in _obd(t, bytes([0x02, pid, 0x00]), 0.4):
-                    if len(payload) >= 4 and payload[0] == 0x42 and payload[1] == pid:
+                prefix = bytes([0x42, pid, 0x00])
+                for cid, payload in _obd(t, bytes([0x02, pid, 0x00]), 0.4):
+                    if cid == ecu and payload.startswith(prefix):
                         decoded = obd2.decode_pid(pid, payload[3:])
                         if decoded is not None:
                             snap.freeze[f"{pid:02X}"] = float(decoded[1])
-                    break
+                            break
     if t.is_can:                                         # режим 06: самопроверки ЭБУ
         _mode06(t, snap)
     for index in range(6):                               # датчик кислорода во времени
@@ -2487,13 +2641,19 @@ def _read_identity(t: Transport, m: Module, timeout: float = 0.6) -> Dict[str, s
     if _tp20(t):
         return {}
     out: Dict[str, str] = {}
+    oem_refusal = None
     for did, key in sm.IDENT_DIDS.items():
         req = bytes([0x22, did >> 8, did & 0xFF])
         try:
             resp = t.request(m.tx, m.rx, req, timeout)
         except NoResponse:
             continue
-        if parse_response(req, resp).ok:
+        # Два независимых запроса номера блока подтвердили отказ всего сервиса в этой сессии.
+        if did == 0xF187 and resp in (b"\x7f\x22\x11", b"\x7f\x22\x7f"):
+            oem_refusal = resp
+        if did == 0xF192 and oem_refusal is not None and resp == oem_refusal:
+            break
+        if resp.startswith(b"\x62" + req[1:]):
             txt = decode_text(resp[3:]).strip()
             if txt:
                 out[key] = txt
@@ -2524,10 +2684,18 @@ def service_find(system: str, module: str = "", brand: str = "") -> str:
             или жалоба своими словами: «развести колодки», «не идёт регенерация сажевого» - мост поймёт сам.
     module: адрес блока '7A0:7A8' из scan_modules (обязателен, если марки нет в словаре).
     brand:  марка машины; пусто - определю по VIN.
+    Для EPB у VAG по CAN/UDS сначала проверяется отдельный блок 53, затем ABS 03.
+    Если доступные полные номера или версии EPB различаются, запись показывается справочно.
 
-    Нашёл - выполнять через procedure_run: там подтверждение человека, откат и возврат в исходное.
+    Для EPB открой план выбранной записи через procedure_check, сверь паспорт и направление.
+    Для каждого движения на стоящей машине требуется отдельное подтверждение мастера.
     Мост НЕ придумывает команды блоку сам - показывает только реально записанную процедуру.
     """
+    return _find_service(system, module, brand)
+
+
+def _find_service(system: str, module: str = "", brand: str = "",
+                  procedures: Optional[List[Dict]] = None) -> str:
     from . import service_match as sm
     kind = system.lower().strip()
     understood = ""
@@ -2542,6 +2710,8 @@ def service_find(system: str, module: str = "", brand: str = "") -> str:
     vin = session.vin
     if not vin and not brand.strip() and not module.strip() and not _tp20(t) and not _kline(t):
         vin = obd2.decode_vin([p for _, p in _obd(t, bytes([9, 2]), 2.0)], t.is_can)
+        if vin:
+            session.vin = vin
     folder = brand.strip().lower() or (obd2.brand_from_vin(vin)[1] if vin else "")
     try:
         table = session.table(folder)
@@ -2553,11 +2723,16 @@ def service_find(system: str, module: str = "", brand: str = "") -> str:
     else:
         syn = _SYSTEM_WORDS.get(kind, [kind])
         targets = [m for m in table.modules if any(w in (m.key + " " + m.name).lower() for w in syn)]
+        if kind == "epb" and folder == "vag":
+            targets += [m for m in table.modules if m.addr == "03" and m not in targets]
         if not targets:
             return understood + (f"Не знаю, какой блок на этой машине отвечает за «{kind}». Укажи адрес: "
                                  f"service_find(system='{kind}', module='7A0:7A8') - адрес возьми из scan_modules.")
     best: List[Dict] = []
     seen_fp: Optional[Dict[str, str]] = None
+    direction = sm.epb_direction(system) if kind == "epb" else ""
+    requested = direction if direction in ("open", "close") else ""
+    selected: Optional[Module] = None
     for m in targets:
         ids = _read_identity(t, m)
         if not ids:
@@ -2566,36 +2741,42 @@ def service_find(system: str, module: str = "", brand: str = "") -> str:
         if not (fp.get("supplier_hw") or fp.get("supplier")):
             continue
         seen_fp = seen_fp or fp
-        found = [x for x in sm.match(session.home, fp, kind=kind)
+        if procedures is None:
+            procedures = sm._procedures(session.home)
+        found = [x for x in sm.match(session.home, fp, kind=kind, direction=requested, procedures=procedures)
                  if x["score"] >= sm.SHOW_MIN]          # совпал только поставщик - не предлагаем
         if found:
-            best, seen_fp = found, fp
-            break
+            if not best or found[0]["score"] > best[0]["score"]:
+                best, seen_fp, selected = found, fp, m
+            if kind != "epb" or found[0]["score"] >= sm.RUN_MIN:
+                break
     if seen_fp is None:
         return understood + ("Блок не отдал паспорт (номер поставщика по UDS F192) - по железу подобрать нельзя. "
                 "Останется записать функцию со сканера, который эту машину умеет: procedure_draft.")
     from . import catalog
     catalog.record(session.home, seen_fp, folder, "read", kind=kind)
-    places = catalog.where(session.home, seen_fp, exclude=folder)
-    places_line = ("Такой же блок встречается ещё на: "
-                   + ", ".join(f"{b} ({s})" for b, s in places[:6]) + ".") if places else ""
+    places = catalog.where(session.home, seen_fp, exclude=folder, procedures=procedures)
+    places_line = ("Это семейство блоков встречается ещё на: "
+                   + ", ".join(f"{b} ({s})" for b, s in places[:6]) + ". Сверь полные номера и версии.") if places else ""
     who = ", ".join(x for x in (seen_fp.get("supplier"),
                                 seen_fp.get("supplier_hw") and "№ " + seen_fp["supplier_hw"]) if x)
     if not best:
-        tail = (" " + places_line + " Там можно записать функцию - дальше подтянется и сюда.") if places else ""
+        if requested:
+            return understood + f"Блок опознан ({who}). Однозначной записи этого направления для такого же блока нет."
+        tail = (" " + places_line) if places else ""
         return understood + (f"Блок опознан ({who}), но процедуры «{kind}» для такого же блока в базе пока нет. "
-                "Запиши её со сканера на любой машине с этим же блоком (procedure_draft) - дальше "
-                "сработает и на этой, даже если её марки нет в словаре." + tail)
+                "Нужны запись функции со штатного сканера, сверка паспорта и транспорта." + tail)
     runnable = [x for x in best if x["score"] >= sm.RUN_MIN]
     similar = [x for x in best if x["score"] < sm.RUN_MIN]
     dir_ru = {"open": "развести", "close": "свести", "both": "развести и свести", "": "?"}
-    direction = sm.epb_direction(system) if kind == "epb" else ""
-    if direction in ("open", "close"):
-        wanted = [x for x in runnable if sm.epb_direction(x["words"]) == direction and x["kind"] == "epb"]
-        result = [understood + f"Блок {who}. Запрошено «{dir_ru[direction]}»."]
-        if not wanted:
-            return " ".join(result + ["Однозначной записи этого направления для такого же блока нет."])
-        for x in wanted:
+    if requested:
+        label = f"{selected.label}, " if selected is not None else ""
+        result = [understood + f"Блок {label}{who}. Запрошено «{dir_ru[requested]}»."]
+        if not runnable:
+            result.append("Однозначной записи этого направления для такого же блока нет.")
+            result.extend(f"{x['title']} — справочно ({x['why']})." for x in similar)
+            return "\n".join(result)
+        for x in runnable:
             result.append(f"{x['title']} — procedure_check(brand={x['brand']!r}, name={x['name']!r}).")
         result.append("Проверь условия процедуры и способ возврата. Для procedure_run нужно отдельное «да» мастера.")
         return "\n".join(result)
@@ -2606,25 +2787,26 @@ def service_find(system: str, module: str = "", brand: str = "") -> str:
     if runnable:
         lines = [understood + f"Блок на машине: {who}. Нашёл записанную функцию для ТАКОГО ЖЕ блока:"]
         for x in runnable:
-            lines.append(f"  • {x['title']}{tag(x)} (записана на марке {x['brand']}, {x['why']}, {x['status']}) - "
-                         f"procedure_run(brand='{x['brand']}', name='{x['name']}', reason='...')")
+            action = (f"procedure_check(brand={x['brand']!r}, name={x['name']!r})" if kind == "epb" else
+                      f"procedure_run(brand={x['brand']!r}, name={x['name']!r}, reason='...')")
+            lines.append(f"  • {x['title']}{tag(x)} (записана на марке {x['brand']}, {x['why']}, {x['status']}) - {action}")
     else:
         lines = [understood + f"Блок на машине: {who}. Записи для ТАКОГО ЖЕ блока нет - только для похожего:"]
     for x in similar:
         lines.append(f"  • {x['title']}{tag(x)} (марка {x['brand']}, {x['why']}) - СПРАВОЧНО, не запускать: "
-                     "другой номер блока" + (" (тормоз - только тот же блок)" if kind == "epb" else ""))
+                     "сверь паспорт" + (" (тормоз - только тот же блок)" if kind == "epb" else ""))
     if kind == "epb" and runnable:
         dirs = {sm.epb_direction(x.get("words", x["title"])) for x in runnable}
-        has_open, has_close = bool(dirs & {"open", "both"}), bool(dirs & {"close", "both"})
+        has_open, has_close = "open" in dirs, "close" in dirs
         if has_open and not has_close:
-            lines.insert(1, "ВНИМАНИЕ: для этого блока записано только «развести» - возврата (свести, рабочий "
-                            "режим) нет. Не разводи, пока не будет чем вернуть: запиши «свести» со сканера на любой "
-                            "машине с этим блоком (capture_start -> procedure_draft, вид epb) или верни своим "
-                            "сканером. Иначе тормоз останется в сервисном режиме.")
+            lines.insert(1, "Среди показанных записей найдено «развести». До работы подбери отдельную запись "
+                            "«свести» через service_find('свести колодки') или проверь возврат штатным сканером.")
         elif has_close and not has_open:
-            lines.append("Есть только «свести» (возврат) - развести нечем: запиши «развести» со сканера.")
+            lines.append("Среди показанных записей найдено «свести». Отдельно подбери вход в сервисный режим "
+                         "через service_find('развести колодки').")
         elif has_open and has_close:
-            lines.append("Пара есть: сначала «развести», после замены колодок - «свести» (рабочий режим).")
+            lines.append("Нашлись отдельные записи обоих движений. Для подтверждения пары сверь паспорт ЭБУ, "
+                         "транспорт и результаты проверки обеих операций на машине.")
         else:
             lines.append("По записям не понял, где «развести», а где «свести» - назови процедуры понятно "
                          "(«развести» / «свести») и проверь по procedure_check.")
@@ -2717,21 +2899,40 @@ def _maker_dtc(d) -> str:
     return f"{d.raw.hex().upper()} - код производителя (статус 0x{d.status:02X}: {flags})"
 
 
+def _tp20_dtcs(t: Transport, m: Module, timeout: float) -> Optional[str]:
+    addr = int(m.addr, 16)
+    preferred = session.tp20_powertrain_dtcs
+    requests = [tp20.READ_DTCS]
+    if addr in (0x01, 0x02):
+        requests.append(tp20.READ_POWERTRAIN_DTCS)
+        if addr in preferred:
+            requests.reverse()
+    for req in requests:
+        try:
+            resp = t.request(addr, 0, req, timeout)
+        except (NoResponse, tp20.Tp20Silent):
+            return None
+        res = parse_response(req, resp)
+        packed = req == tp20.READ_POWERTRAIN_DTCS
+        if res.nrc == 0x12 or (packed and res.nrc in (0x11, 0x31)):
+            preferred.discard(addr)
+            continue
+        if not res.ok:
+            return f"ошибки не отдаёт: {res.describe()}"
+        if len(resp) < 2 or len(resp) < 2 + 3 * resp[1]:
+            return "ошибки не отдаёт: неполный ответ TP2.0"
+        if packed:
+            preferred.add(addr)
+        codes = tp20.decode_dtcs(resp[:2 + 3 * resp[1]], packed_sae=packed)
+        return "ошибок нет" if not codes else f"ошибок: {len(codes)}\n" + "\n".join(f"      {c}" for c in codes)
+    return f"ошибки не отдаёт: {res.describe()}"
+
+
 def _dtcs_of(t: Transport, m: Module, mask: int, timeout: float, style: str = "") -> Optional[str]:
     if _kline(t):
         return _kwp_dtcs(t, m, timeout, style)
     if _tp20(t):
-        try:
-            resp = t.request(int(m.addr, 16), 0, tp20.READ_DTCS, timeout)
-        except (NoResponse, tp20.Tp20Silent):
-            return None
-        res = parse_response(tp20.READ_DTCS, resp)
-        if not res.ok:
-            return f"ошибки не отдаёт: {res.describe()}"
-        codes = tp20.decode_dtcs(resp)
-        if not codes:
-            return "ошибок нет"
-        return f"ошибок: {len(codes)}\n" + "\n".join(f"      {c}" for c in codes)
+        return _tp20_dtcs(t, m, timeout)
     req = bytes([0x19, 0x02, mask])
     try:
         resp = t.request(m.tx, m.rx, req, timeout)
@@ -3003,7 +3204,8 @@ def _exchange(t: Transport, table: BrandTable, m: Module, payload: bytes,
         elif payload[0] == 0x21 and resp[:1] == b"\x61" and len(payload) > 1:
             lines.append("  " + tp20.format_group(payload[1], resp))
         elif payload[0] == 0x18 and resp[:1] == b"\x58":
-            lines += [f"  ошибка: {c}" for c in tp20.decode_dtcs(resp)] or ["  ошибок нет"]
+            packed_sae = (_tp20(t) and tx in (0x01, 0x02) and payload == tp20.READ_POWERTRAIN_DTCS)
+            lines += [f"  ошибка: {c}" for c in tp20.decode_dtcs(resp, packed_sae=packed_sae)] or ["  ошибок нет"]
         elif payload[0] == 0x22 and len(resp) > 3:
             did = (payload[1] << 8) | payload[2]
             label = IDENT_DIDS.get(did, "значение")
@@ -3028,7 +3230,7 @@ def uds_read(brand: str, module: str, request_hex: str, timeout: float = 2.0) ->
           '21 26; 21 33; 01 0C *10' - таблица значений во времени (видно, что меняется вместе с оборотами).
     """
     t = session.need()
-    if ";" in request_hex:
+    if ";" in request_hex or re.search(r"\*\s*\d+\s*$", request_hex):
         return _read_rounds(brand, module, request_hex, timeout)
     scan = re.fullmatch(r"\s*((?:[0-9A-Fa-f]{2}\s*)+?)\s*(\?\?|[0-9A-Fa-f]{2}\s*-\s*[0-9A-Fa-f]{2})\s*",
                         request_hex)
@@ -3078,6 +3280,13 @@ def _read_rounds(brand: str, module: str, request_hex: str, timeout: float) -> s
             except NoResponse:
                 cells.append(f"{hexs(p)}=тишина")
                 continue
+            except TransportError as exc:
+                if not done and not cells:
+                    raise
+                if cells:
+                    lines.append(f"  {time.monotonic() - began:5.1f} с: " + " | ".join(cells))
+                lines.append(f"ОШИБКА СВЯЗИ (полных кругов {done} из {rounds}): {exc}")
+                return "\n".join(lines)
             res = parse_response(p, resp)
             if res.ok:
                 data = resp[len(p):] if resp[1:len(p)] == p[1:] else resp[1:]
@@ -3278,7 +3487,8 @@ def can_listen(seconds: float = 5, ids: str = "", mark_after: float = 0, top: in
     Мост сравнит до и после и покажет ID и байты (биты), которые переключились: так находим,
     где в шине этот сигнал. Счётчики и шум отсекаются.
     seconds: 1-50. ids: только эти ID в hex через запятую. Все кадры - в logs/bus/*.csv (Excel).
-    brand: ключ марки ('hyundai-kia', 'vag', 'toyota'...) - расшифровать кадры по базе opendbc.
+    brand: ключ марки ('hyundai-kia', 'vag', 'toyota'...) или префикс конкретной DBC (например, 'vw_mlb').
+    База подбирается по совпадениям ID и длины; при равном совпадении выводятся общие определения.
     Машину не меняет, только слушает. J2534 слышит всё; ELM327 - только кадры своего вида
     адресов и на плотной шине теряет часть (скажет). Разъём OBD за шлюзом может показывать
     только диагностику.
@@ -3329,22 +3539,25 @@ def _signal_cmds(make: str, model: str, year: int, query: str):
         have = sorted({r.split("-")[0] for r in sd.repos(session.home)})
         raise ToolError(f"в базе сигналов нет '{make} {model}'. Марки в базе: " + ", ".join(have))
     cmds, used = [], []
+    seen = set()
     for repo in found[:3]:
         part = sd.search(sd.commands(session.home, repo, int(year or 0)), query)
-        new = [c for c in part if c.key not in {x.key for x in cmds}]
+        new = [c for c in part if c.key not in seen]
         if new:
             used.append(repo)
             cmds += new
+            seen.update(c.key for c in new)
     return cmds, used or found[:1]
 
 
 @server.tool(annotations=READ)
 @_safe(lock=False)
 def signals_find(make: str, model: str = "", year: int = 0, query: str = "", limit: int = 40) -> str:
-    """База сигналов (OBDb, 400+ моделей): какие параметры можно прочитать у этой машины - блок
+    """База сигналов (OBDb, 700+ профилей): какие параметры можно прочитать у этой машины - блок
     (адрес запроса и ответа), запрос и названия параметров. make: 'Hyundai', 'Kia', 'Volkswagen'...
     или ключ марки моста ('hyundai-kia', 'vag'); model: 'Santa Fe'; year - год (фильтр); query - слова
-    из названий ('odometer', 'tire', 'battery', 'gear', 'fuel'). Ничего не шлёт в машину.
+    из названий ('odometer', 'tire', 'battery', 'gear', 'fuel'). Если есть только похожее название,
+    Газик покажет его для уточнения модели. Ничего не шлёт в машину.
     Прочитать - signals_read с теми же make / model / year / query."""
     from . import signaldb as sd
     cmds, used = _signal_cmds(make, model, year, query)
@@ -3369,8 +3582,9 @@ def signals_read(make: str, model: str = "", year: int = 0, query: str = "", lim
     """Прочитать у машины параметры из базы сигналов (OBDb): мост сам шлёт нужные запросы
     чтения (22 DID / 21 LID / 01 PID) нужным блокам и расшифровывает ответы по базе.
     Те же make / model / year / query, что в signals_find; limit - сколько запросов (до 60);
-    rounds > 1 - несколько кругов и запись в CSV (до 30). Только чтение. Что блок не поддержал,
-    мост запоминает для этого VIN и в следующий раз не спрашивает - быстрее с каждым разом."""
+    rounds > 1 - несколько кругов и запись в CSV (до 30). Только чтение. Газик запоминает явные
+    отказы из-за неподдерживаемого запроса. После отсутствия ответа запрос доступен в новом вызове.
+    Общий запрос с одинаковыми данными отправляется один раз за круг, ответы блоков учитываются раздельно."""
     import csv
     import datetime as dt
     from . import experience
@@ -3386,33 +3600,53 @@ def signals_read(make: str, model: str = "", year: int = 0, query: str = "", lim
         return "Нечего читать: по запросу ничего нет (или блоки этой машины в прошлый раз на это не отвечали)."
     rounds = max(1, min(int(rounds), 30))
     support: Dict[str, bool] = {}
+    confirmed: Dict[str, bool] = {}
     table: List[Dict[str, object]] = []
     last: Dict[str, Tuple[str, object, str]] = {}
+    sent = 0
     started = time.monotonic()
     for r in range(rounds):
         row: Dict[str, object] = {"время, с": round(time.monotonic() - started, 2)}
+        functional: Dict[bytes, List[Tuple[int, bytes]]] = {}
         for c in cmds:
             if support.get(c.key) is False:
                 continue
             tx = int(c.hdr, 16)
             rx = int(c.rax, 16) if c.rax else (tx + 8 if tx <= 0x7FF else None)
-            try:
-                if c.hdr.upper() == "7DF":
-                    answers = [p for _, p in _obd(t, c.request, 0.5)]
-                    resp = answers[0] if answers else None
-                else:
-                    resp = t.request(tx, rx, c.request, 1.0)
-            except (NoResponse, TransportError):
-                resp = None
-            ok = bool(resp) and resp[0] == (c.request[0] + 0x40) and resp[1:c.echo_len()] == c.request[1:]
+            request = c.request
+            expected = bytes([request[0] + 0x40]) + request[1:]
+            rejection = bytes([0x7F, request[0]])
+            if tx == obd2.FUNCTIONAL_ID:
+                # Один запрос 7DF собирает ответы всех блоков в текущем круге.
+                if request not in functional:
+                    sent += 1
+                    try:
+                        functional[request] = sorted(_obd(t, request, 0.5),
+                                                     key=lambda answer: (answer[0] != 0x7E8, answer[0]))
+                    except (NoResponse, TransportError):
+                        functional[request] = []
+                answers = [p for cid, p in functional[request] if not c.rax or cid == rx]
+                resp = next((p for p in answers if p.startswith(expected) and len(p) > len(expected)), None)
+                if resp is None and c.rax:
+                    resp = next((p for p in answers if len(p) >= 3 and p.startswith(rejection)), None)
+            else:
+                sent += 1
+                try:
+                    resp = t.request(tx, rx, request, 1.0)
+                except (NoResponse, TransportError):
+                    resp = None
+            ok = resp is not None and resp.startswith(expected) and len(resp) > len(expected)
             support[c.key] = ok
+            if ok or (resp is not None and resp.startswith(rejection) and len(resp) >= 3
+                      and resp[2] in (0x11, 0x12, 0x31)):
+                confirmed[c.key] = ok
             if not ok:
                 continue
             for sid, val in sd.decode(c, resp).items():
                 last[sid] = val
                 row[f"{val[0]}" + (f", {sd.unit_ru(val[2])}" if sd.unit_ru(val[2]) else "")] = val[1]
         table.append(row)
-    experience.remember_support(session.home, session.vin, support)
+    experience.remember_support(session.home, session.vin, confirmed)
     good = sum(1 for v in support.values() if v)
     lines = [f"База {', '.join(used)}: блоки ответили на {good} запросов из {len(support)}."]
     for sid, (name, val, unit) in list(last.items())[:80]:
@@ -3435,7 +3669,8 @@ def signals_read(make: str, model: str = "", year: int = 0, query: str = "", lim
         lines.append("Ни один блок не ответил: не та модель / год в базе, или блоки за шлюзом.")
     if session.vin:
         lines.append("Что не поддержано - запомнено для этого VIN.")
-    session.write_journal({"t": time.time(), "kind": "signals_read", "repos": used, "ok": good, "asked": len(support)})
+    session.write_journal({"t": time.time(), "kind": "signals_read", "repos": used, "ok": good,
+                           "asked": len(support), "requests": sent})
     return "\n".join(lines)
 
 
@@ -3508,19 +3743,37 @@ def next_step(symptoms: str = "") -> str:
 def _service_next(kind: str, words: str) -> str:
     from . import service_match
     head = f"СЕРВИСНАЯ ФУНКЦИЯ — {procs.KINDS[kind]['title']}.\n"
-    if kind == "epb" and not any(
-        (p["kind"] or procs.guess_kind(p["words"])) == kind for p in service_match._procedures(session.home)
-    ):
-        return head + "В базе нет записи EPB. Нужны записи со сканера для входа в сервисный режим и выхода из него."
     query = kind
+    procedures = None
     if kind == "epb":
         direction = service_match.epb_direction(words)
-        query = {"open": "развести колодки", "close": "свести колодки"}.get(direction, kind)
         if direction == "both":
             return head + "Уточни одно движение колодок — развести или свести."
+        procedures = service_match._procedures(session.home)
+        has_recording = any(
+            (p["kind"] or procs.guess_kind(p["words"])) == kind
+            and (not direction or service_match.epb_direction(p["words"]) == direction)
+            for p in procedures
+        )
+        if not has_recording:
+            closing = direction == "close"
+            action = "выход из сервисного режима" if closing else "вход в сервисный режим"
+            suffix = "close" if closing else "open"
+            stamp = time.strftime("%Y%m%d_%H%M%S")
+            return (head + f"В базе нет записи EPB для этого движения. Сейчас нужен {action}.\n"
+                    "Подключи сканер и J2534 через разветвитель OBD. "
+                    "Для записи подключи мост к J2534 без полного скана (auto_check='no').\n"
+                    f"Перед выбором функции на сканере вызови capture_start(name='epb_{suffix}_{stamp}'). "
+                    f"После сообщения «Запись пошла» мастер выбирает {action} на сканере. "
+                    "Когда сканер покажет результат, вызови capture_stop(). "
+                    "Для второго направления нужна отдельная запись.")
+        query = {"open": "развести колодки", "close": "свести колодки"}.get(direction, kind)
     if session.transport is None:
         return head + f"Подключи адаптер через connect(auto_check='no'), затем вызови service_find({query!r})."
-    return head + service_find(query)
+    if procedures is None:
+        return head + service_find(query)
+    result = locked(session.io, lambda: _find_service(query, procedures=procedures), IO_WAIT)
+    return head + ("ЗАНЯТО: " + _busy_text() if result is BUSY else result)
 
 
 SERVICE_INTENT = ("развест", "развод", "разведи", "сведи", "свест", "сброс", "обнул", "обуч", "адаптац", "регенерац", "прожиг",
@@ -3929,7 +4182,14 @@ def procedure_check(brand: str, name: str) -> str:
     bad = procs.problems(proc, table)
     verdict = ("Выполнять НЕЛЬЗЯ:\n  " + "\n  ".join(bad)) if bad else \
         "Проверка пройдена: процедуру можно запускать (procedure_run), если человек согласен."
-    return procs.plan_text(proc, table) + "\n" + verdict
+    plan = procs.plan_text(proc, table)
+    if proc.kind == "epb":
+        from . import service_match
+        plan += "\n" + service_match.passport_text(proc.module_id)
+        if not bad:
+            verdict = ("Проверка пройдена для файла процедуры. Для движения колодок сверь паспорт ЭБУ, "
+                       "транспорт, направление и условия на стоящей машине.")
+    return plan + "\n" + verdict
 
 
 @server.tool(annotations=LOCAL_WRITE)

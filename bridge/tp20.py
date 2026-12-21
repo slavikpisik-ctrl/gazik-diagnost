@@ -24,6 +24,7 @@ from typing import Callable, Deque, Dict, List, Optional, Tuple
 
 from . import dtc_text
 from .transports.base import Transport, TransportError
+from .uds import dtc2_to_sae
 
 Frame = Tuple[int, bytes]
 
@@ -272,6 +273,7 @@ class Tp20Transport(Transport):
 # --- KWP2000 по-фольксвагеновски ---------------------------------------------------
 IDENT = b"\x1A\x9B"
 READ_DTCS = b"\x18\x02\xFF\x00"
+READ_POWERTRAIN_DTCS = b"\x18\x00\xFF\x00"  # Audi 3.0 V6 TDI ASB и 09L
 CLEAR_DTCS = b"\x14\xFF\x00"
 
 
@@ -314,7 +316,7 @@ def vag_code_text(value: int) -> str:
     return text
 
 
-def decode_dtcs(resp: bytes) -> List[str]:
+def decode_dtcs(resp: bytes, *, packed_sae: bool = False) -> List[str]:
     """Ответ 58 <число> (старший, младший, статус)*."""
     if len(resp) < 2 or resp[0] != 0x58:
         return []
@@ -324,8 +326,9 @@ def decode_dtcs(resp: bytes) -> List[str]:
         code = (body[i] << 8) | body[i + 1]
         if code == 0xFFFF:
             continue                             # так некоторые блоки пишут «ошибок нет»
-        line = f"{vag_code_text(code)}, статус 0x{body[i + 2]:02X}"
-        obd = obd_of_vag(code)
+        obd = dtc2_to_sae(body[i], body[i + 1]) if packed_sae else obd_of_vag(code)
+        shown = obd if packed_sae else vag_code_text(code)
+        line = f"{shown}, статус 0x{body[i + 2]:02X}"
         if obd and dtc_text.known(obd):
             line += f" - {dtc_text.describe(obd)}"
         out.append(line)

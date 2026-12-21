@@ -63,7 +63,11 @@ EFFECT: Dict[Tuple[str, str], Dict[str, int]] = {
     ("diesel_test", "rail_low"): {"fuel_delivery": 5, "fuel_system": 2}, ("diesel_test", "boost_low"): {"boost": 5},
     ("diesel_test", "boost_high"): {"boost": 4}, ("diesel_test", "vgt"): {"boost": 4},
     ("diesel_test", "egr_open"): {"egr": 5, "boost": 1},
-    ("diesel_test", "ok"): {"fuel_delivery": -3, "boost": -3, "egr": -2},
+    ("diesel_test", "rail_transient"): {"fuel_delivery": 2},
+    ("diesel_test", "boost_transient"): {"boost": 2},
+    ("diesel_test", "rail_ok"): {"fuel_delivery": -3},
+    ("diesel_test", "boost_ok"): {"boost": -3},
+    ("diesel_test", "egr_ok"): {"egr": -2},
 }
 
 
@@ -101,6 +105,9 @@ def read_journal(path: Optional[Path]) -> State:
             st.diesel = True
         elif kind in TESTS:
             verdicts = list(e.get("verdicts") or ([e["verdict"]] if e.get("verdict") else []))
+            if kind == "diesel_test":
+                confirmed = e.get("confirmed") or ()
+                verdicts += [f"{name}_ok" for name in ("rail", "boost", "egr") if name in confirmed]
             st.done.append((kind, verdicts))
     return st
 

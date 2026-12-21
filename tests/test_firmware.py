@@ -79,6 +79,28 @@ def test_cleared_per_block_and_live_prefers_engine(s):
     assert "48408" in live and "коробка: 44175" in live, live
 
 
+def test_engine_reads_higher_pids_after_addressed_obd_refusal(s):
+    import json
+
+    s.connect("sim")
+    transport = s.session.transport
+    engine = transport.car.ecu("engine")
+    engine.obd_physical = False
+    pressure = bytes.fromhex("0300000080000000000000")
+    engine.obd_pids[0x6D] = pressure
+
+    for _ in range(2):
+        reader = s._EngineReader(transport)
+        assert 0x6D in reader.supported
+        assert reader.read([0x6D]) == {0x6D: pressure}
+
+    rows = [json.loads(line) for line in s.session.journal_path.read_text("utf-8").splitlines()]
+    addressed = [r["req"] for r in rows if r.get("tx") == "7E0" and r.get("req", "").startswith("01")]
+    assert addressed == ["0120"]
+    s.disconnect()
+    assert not s.session.obd_functional_mode01
+
+
 def test_no_calid_no_cross_car_verdict(s, home):
     """Без CALID две машины с разными CVN не сравниваются (раньше - ложное «правили»)."""
     import json

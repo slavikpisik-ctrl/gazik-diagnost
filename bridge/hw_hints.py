@@ -7,11 +7,14 @@
 """
 from __future__ import annotations
 
+import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
-from typing import List, Optional
+from pathlib import Path
+from typing import List, Optional, Tuple
 
 # VID -> (чип, где взять драйвер)
 CHIPS = {
@@ -33,8 +36,10 @@ J2534_NAMES = (("scanmatik", "Сканматик", "программа Scanmatik
 
 _UTF8 = "[Console]::OutputEncoding=[Text.Encoding]::UTF8; "
 PS_CMD = (_UTF8 + "Get-PnpDevice -PresentOnly | Where-Object { $_.Status -ne 'OK' -or $_.Class -eq 'Ports' "
+          "-or $_.InstanceId -like 'USB\\VID_*' "
           "-or $_.FriendlyName -match 'scanmatik|sm2|openport|tactrix|mongoose|vcx|j2534|passthru' } | "
           "Select-Object FriendlyName,Status,Class,InstanceId | ConvertTo-Json -Compress")
+USB_ID = re.compile(r"^(?:USB\\|FTDIBUS\\(?:COMPORT&)?)VID_([0-9A-F]{4})[&+]PID_([0-9A-F]{4})(?:[&+\\]|$)")
 
 
 def parse_devices(raw: str) -> List[dict]:
@@ -51,13 +56,75 @@ def parse_devices(raw: str) -> List[dict]:
     return [d for d in data if isinstance(d, dict)]
 
 
-def hints_from(devices: List[dict]) -> List[str]:
+def _is_vasya(name: str, instance: str) -> bool:
+    return ("VID_0403&PID_FA3F" in instance or
+            re.search(r"car2diag|вася диагност|vasya diagnost", name, re.I) is not None)
+
+
+def _is_openport(instance: str) -> bool:
+    usb = USB_ID.match(instance)
+    return usb is not None and usb.groups() == ("0403", "CC4D")
+
+
+def _is_scanmatik_ndis(instance: str) -> bool:
+    usb = USB_ID.match(instance)
+    return usb is not None and usb.group(1) == "20A2" and usb.group(2) in ("0001", "0002")
+
+
+def _cached_usb_package(cache: Path, instance: str, build: int, arch: str) -> Optional[str]:
+    match = USB_ID.match(instance)
+    if not match:
+        return None
+    key = ":".join(match.groups())
+    for metadata in sorted(cache.glob("*.json")):
+        try:
+            record = json.loads(metadata.read_text(encoding="utf-8-sig"))
+            if not isinstance(record, dict) or record.get("catalog_signature") != "Valid":
+                continue
+            ids = record.get("usb_ids")
+            min_build = record.get("min_windows_build")
+            if (not isinstance(ids, list) or key not in ids or record.get("architecture") != arch
+                    or not isinstance(min_build, int) or build < min_build):
+                continue
+            name = record.get("package")
+            if not isinstance(name, str) or not re.fullmatch(r"[\w.-]+\.cab", name, re.I):
+                continue
+            package = cache / name
+            if package.is_symlink():
+                continue
+            digest = hashlib.sha256()
+            with package.open("rb") as stream:
+                for block in iter(lambda: stream.read(65536), b""):
+                    digest.update(block)
+            if digest.hexdigest().upper() == record.get("sha256"):
+                return name
+        except (OSError, ValueError):
+            continue
+    return None
+
+
+def hints_from(devices: List[dict], *, cache: Optional[Path] = None, build: int = 0, arch: str = "") -> List[str]:
     """Что сказать человеку по списку устройств."""
     out: List[str] = []
     for d in devices:
         name = str(d.get("FriendlyName") or "устройство без имени")
         status = str(d.get("Status") or "")
         inst = str(d.get("InstanceId") or "").upper()
+        if _is_vasya(name, inst):
+            state = "виден Windows" if status.upper() == "OK" else "Windows сообщает об ошибке драйвера"
+            out.append(f"ВАСЯ Диагност («{name}», {state}): нужен фирменный драйвер из установщика. "
+                       "Отчёты программы читает vasya_report.")
+            continue
+        if _is_openport(inst):
+            state = "виден Windows" if status.upper() == "OK" else "Windows сообщает об ошибке драйвера"
+            out.append(f"Tactrix Openport 2.0 («{name}», {state}): нужен J2534-драйвер. "
+                       "Пакеты Tactrix и OPTA WinUSB перечислены в docs/adapter-compatibility.md.")
+            continue
+        if _is_scanmatik_ndis(inst):
+            state = "виден Windows" if status.upper() == "OK" else "Windows сообщает об ошибке драйвера"
+            out.append(f"Сканматик USB-NDIS («{name}», {state}). Для этого USB ID предусмотрен "
+                       "драйвер из установщика Сканматик. Пакеты перечислены в docs/adapter-compatibility.md.")
+            continue
         vid = re.search(r"VID_([0-9A-F]{4})", inst)
         chip = CHIPS.get(vid.group(1)) if vid else None
         j2534 = next((j for j in J2534_NAMES if j[0] in name.lower()), None)
@@ -68,8 +135,15 @@ def hints_from(devices: List[dict]) -> List[str]:
             continue
         if status.upper() != "OK":
             if chip:
+                package = _cached_usb_package(cache, inst, build, arch) if cache is not None else None
+                driver = (f"Подходящий пакет есть в logs/adapter_drivers/{package}."
+                          if package else f"Нужен {chip[1]}, потом передёрнуть адаптер.")
                 out.append(f"Вижу USB-переходник {chip[0]} («{name}»), но он без драйвера или с ошибкой: "
-                           f"скорее всего это ELM327. Нужен {chip[1]}, потом передёрнуть адаптер.")
+                           f"{driver}")
+            elif name.casefold() in ("obdlink mx+", "obdlink lx") and inst.startswith("BTHENUM\\"):
+                out.append(f"Windows сообщает об ошибке Bluetooth у «{name}». Нажми Pair на адаптере "
+                           "и выбери его в настройках Bluetooth Windows. Когда появится исходящий COM-порт, "
+                           "укажи его в connect(adapter='elm327', port='COM…').")
             elif "BTHENUM" in inst or "BLUETOOTH" in name.upper():
                 out.append(f"Bluetooth-устройство «{name}» с ошибкой ({status}): удали его в "
                            f"«Параметры - Bluetooth» и привяжи заново (PIN обычно 1234 или 0000).")
@@ -84,24 +158,33 @@ def hints_from(devices: List[dict]) -> List[str]:
     return out
 
 
-def windows_hints(timeout: float = 8.0) -> List[str]:
+def _windows_hints(devices: List[dict], home: Optional[Path]) -> List[str]:
+    if home is None:
+        return hints_from(devices)
+    arch = (os.environ.get("PROCESSOR_ARCHITEW6432") or os.environ.get("PROCESSOR_ARCHITECTURE") or "").upper()
+    return hints_from(devices, cache=home / "logs" / "adapter_drivers", build=sys.getwindowsversion().build, arch=arch)
+
+
+def windows_hints(timeout: float = 8.0, *, home: Optional[Path] = None) -> List[str]:
     """Спросить Windows. На других системах или при ошибке - пустой список."""
     if sys.platform != "win32":
         return []
     try:
-        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-        res = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", PS_CMD],
-                             capture_output=True, timeout=timeout, creationflags=flags)
-        raw: Optional[str] = None
-        for enc in ("utf-8", "cp866", "cp1251"):
-            try:
-                raw = res.stdout.decode(enc)
-                break
-            except UnicodeDecodeError:
-                continue
-        return hints_from(parse_devices(raw or ""))
+        return _windows_hints(parse_devices(_run_ps(PS_CMD, timeout)), home)
     except (OSError, subprocess.SubprocessError):
         return []
+
+
+def windows_inventory(home: Path, *, include_hints: bool, timeout: float = 10.0) -> Tuple[Optional[List[str]], List[str]]:
+    """Один снимок устройств для списка USB и подсказок об адаптерах."""
+    if sys.platform != "win32":
+        return None, []
+    try:
+        devices = parse_devices(_run_ps(PS_CMD, timeout))
+    except (OSError, subprocess.SubprocessError):
+        return None, []
+    usb = [device for device in devices if str(device.get("InstanceId", "")).upper().startswith("USB\\VID_")]
+    return usb_lines(usb), _windows_hints(devices, home) if include_hints else []
 
 
 # Все USB-устройства с кодом производителя: видно, дошёл ли адаптер до Windows вообще
@@ -158,7 +241,14 @@ def usb_lines(devices: List[dict], everything: bool = False) -> List[str]:
         if "&MI_" in inst and not everything:
             continue                       # интерфейс - покажем в скобках у своего устройства
         chip = CHIPS.get(m.group(1))
-        tag = f" - чип {chip[0]}" if chip else ""
+        if _is_vasya(name, inst):
+            tag = " - ВАСЯ Диагност, фирменный драйвер и программа; отчёты читает vasya_report"
+        elif _is_openport(inst):
+            tag = " - Tactrix Openport 2.0 (J2534)"
+        elif _is_scanmatik_ndis(inst):
+            tag = " - Сканматик USB-NDIS"
+        else:
+            tag = f" - чип {chip[0]}" if chip else ""
         state = "" if status.upper() == "OK" else f", ОШИБКА/без драйвера ({status})"
         inner = parts.get((m.group(1), m.group(2)))
         sub = f" (внутри: {'; '.join(inner[:4])})" if inner and "&MI_" not in inst else ""

@@ -87,6 +87,80 @@ def test_codes():
     assert tp20.decode_dtcs(b"\x58\x01\xFF\xFF\x88") == []
 
 
+def test_read_dtcs_uses_packed_sae_after_powertrain_rejects_vag_format(s, monkeypatch):
+    s.connect("sim", "vw-old", auto_check="no")
+    transport = s.session.transport
+    request = transport.request
+    requests = []
+    packed = True
+
+    def audi_request(tx, rx, payload, timeout):
+        if tx == 1:
+            requests.append(payload)
+            if packed:
+                if payload == tp20.READ_DTCS:
+                    return bytes.fromhex("7F 18 12")
+                if payload == tp20.READ_POWERTRAIN_DTCS:
+                    return bytes.fromhex("58 02 16 72 21 10 63 31")
+        return request(tx, rx, payload, timeout)
+
+    monkeypatch.setattr(transport, "request", audi_request)
+    faults = s.read_dtcs("vag", "engine")
+    assert "P1063, статус 0x31" in faults
+    assert "P1672, статус 0x21" in faults
+    assert requests == [tp20.READ_DTCS, tp20.READ_POWERTRAIN_DTCS]
+    requests.clear()
+    assert s.read_dtcs("vag", "engine") == faults
+    assert requests == [tp20.READ_POWERTRAIN_DTCS]
+    assert "P1063, статус 0x31" in s.uds_read("vag", "01", "18 00 FF 00")
+    assert "01130" in s.read_dtcs("vag", "03")
+
+    packed = False
+    requests.clear()
+    assert "16555 (= P0171)" in s.read_dtcs("vag", "engine")
+    assert requests == [tp20.READ_POWERTRAIN_DTCS, tp20.READ_DTCS]
+    requests.clear()
+    assert "16555 (= P0171)" in s.read_dtcs("vag", "engine")
+    assert requests == [tp20.READ_DTCS]
+
+    packed = True
+    s.read_dtcs("vag", "engine")
+    assert s.session.tp20_powertrain_dtcs == {1}
+    s.session.detach()
+    assert not s.session.tp20_powertrain_dtcs
+
+
+def test_read_dtcs_reports_truncated_tp20_reply(s, monkeypatch):
+    s.connect("sim", "vw-old", auto_check="no")
+    transport = s.session.transport
+    request = transport.request
+
+    def incomplete(tx, rx, payload, timeout):
+        if tx == 1 and payload == tp20.READ_DTCS:
+            return bytes.fromhex("58 01 10 63")
+        return request(tx, rx, payload, timeout)
+
+    monkeypatch.setattr(transport, "request", incomplete)
+    assert "неполный ответ TP2.0" in s.read_dtcs("vag", "engine")
+
+
+def test_rounds_preserve_readings_if_channel_closes(s, monkeypatch):
+    s.connect("sim", "vw-old")
+    transport = s.session.transport
+    request = transport.request
+    remaining = iter((True, False))
+
+    def unstable_request(tx, rx, payload, timeout):
+        if not next(remaining):
+            raise tp20.Tp20Error("блок закрыл канал TP2.0")
+        return request(tx, rx, payload, timeout)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(transport, "request", unstable_request)
+        out = s.uds_read("vag", "01", "21 01 *2")
+    assert "21 01=" in out and "полных кругов 1 из 2" in out
+
+
 def test_server_old_vw(s):
     o = s.connect("sim", "vw-old")
     assert "TP2.0" in o

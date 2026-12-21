@@ -1,0 +1,134 @@
+[
+  {
+    "hw": "3Q0 907 379 G",
+    "sw": "3Q0 907 379 AB / 0723",
+    "name": "J104 ESC H42",
+    "dataset": "EV_Brake1UDSContiMK100IPB 034036",
+    "kind": "abs",
+    "scope": "Škoda Superb III 3V3 и Volkswagen Passat B8 3G2, 2016, адрес 03 в сканере. Физические CAN-адреса требуют сверки.",
+    "source": "https://vagcode.info/en/brands/skoda/superb/3V3/log-114.html",
+    "corroboration": "https://vagcode.info/en/brands/volkswagen/passat/3G2/log-442.html"
+  },
+  {
+    "hw": "5Q0 907 379 D",
+    "sw": "5Q0 907 379 AC / 0437",
+    "name": "J104 Continental MK100IPB",
+    "dataset": "EV_Brake1UDSContiMK100IPB 008020",
+    "kind": "abs",
+    "source": "https://www.a3forum.fr/problemes-train-roulant-f27/changement-disques-et-plaquettes-frein-main-elec-t42370-25.html"
+  },
+  {
+    "hw": "3Q0 907 379 F",
+    "sw": "3Q0 907 379 AF / 0625",
+    "name": "ESC Continental MK100IPB",
+    "dataset": "EV_Brake1UDSContiMK100IPB 034036",
+    "kind": "abs",
+    "source": "https://www.forumgolf7.fr/forum/viewtopic.php?t=30048"
+  },
+  {
+    "hw": "5Q0 614 517 BN",
+    "sw": "5Q0 614 517 EE / 0107",
+    "name": "J104 Continental MK100IPB",
+    "dataset": "EV_Brake1UDSContiMK100IPB 038007",
+    "kind": "abs",
+    "source": "https://forums.ross-tech.com/index.php?threads/32985/"
+  },
+  {
+    "hw": "5Q0 614 517 AD",
+    "sw": "5Q0 614 517 CF / 0513",
+    "name": "J104 Continental MK100IPB",
+    "dataset": "EV_Brake1UDSContiMK100IPB 036010",
+    "kind": "abs",
+    "source": "https://forums.ross-tech.com/index.php?threads/16123/"
+  },
+  {
+    "hw": "5Q0 614 517 AH",
+    "sw": "5Q0 614 517 CH / 0743",
+    "name": "J104 Continental MK100IPB",
+    "dataset": "EV_Brake1UDSContiMK100IPB 036010",
+    "kind": "abs",
+    "source": "https://forums.ross-tech.com/index.php?threads/34204/"
+  },
+  {
+    "hw": "3Q0 907 379 F",
+    "sw": "3Q0 907 379 AA / 0623",
+    "name": "J104 Continental MK100IPB",
+    "dataset": "EV_Brake1UDSContiMK100IPB 034036",
+    "kind": "abs",
+    "source": "https://forums.ross-tech.com/index.php?threads/17417/page-4/"
+  },
+  {
+    "hw": "3AA 907 801 H",
+    "sw": "3AA 907 801 H / 0010",
+    "name": "J540 EPB4 VW-86594",
+    "kind": "epb",
+    "scope": "VW Passat CC 35, Tiguan 5N, блок 53",
+    "source": "https://www.passat-cc.ru/forum/viewtopic.php?f=37&t=11417",
+    "corroboration": "https://forums.ross-tech.com/index.php?threads/10815/"
+  },
+  {
+    "hw": "3AA 907 801 G",
+    "sw": "3AA 907 801 G / 0009",
+    "name": "J540 EPB4 VW-64783 H19",
+    "kind": "epb",
+    "scope": "VW Sharan 7N, SEAT Alhambra 7N, блок 53",
+    "source": "https://foorum.vwklubi.eu/viewtopic.php?style=8&t=108532",
+    "corroboration": "https://www.areavag.com/foro/archive/index.php/t-33236.html"
+  },
+  {
+    "hw": "3AA 907 801 E",
+    "sw": "3AA 907 801 E / 0007",
+    "name": "J540 EPB4 VW-55183 H18",
+    "kind": "epb",
+    "scope": "VW Passat B7, блок 53",
+    "source": "https://forums.ross-tech.com/index.php?threads/15397/"
+  },
+  {
+    "hw": "5N0 614 109 CF",
+    "sw": "5N0 614 109 CF / 0013",
+    "name": "J104 TRW ESC-EBC460iV1 H10",
+    "dataset": "EV_Brake1ESCEPBTRW",
+    "kind": "epb",
+    "scope": "Audi Q3 8U, ABS 03",
+    "source": "https://wiki.ross-tech.com/wiki/index.php/Audi_Q3_%288U%29_Brake_Electronics"
+  },
+  {
+    "hw": "8K0 907 801 H",
+    "sw": "8K0 907 801 H / 0100",
+    "name": "J540 EPB Audi B8 H09",
+    "kind": "epb",
+    "scope": "Audi A4 B8, Q5 8R, блок 53",
+    "source": "https://a4-klub.pl/topic/503926-b%C5%82%C4%85d-03020-w-audi-a4-b8-20-tdi/",
+    "corroboration": "https://www.motor-talk.de/forum/aktion/Attachment.html?attachmentId=805305#page=13"
+  },
+  {
+    "hw": "4H0 907 801 A",
+    "sw": "4H0 907 801 H / 0015",
+    "name": "EPB-4 H04",
+    "dataset": "EV_ParkiBrake 001028",
+    "kind": "epb",
+    "scope": "Audi A6 4G, блок 53, набор параметров 4G0909522E 0008",
+    "source": "https://forums.ross-tech.com/index.php?threads/19507/",
+    "corroboration": "https://www.audiclub.fi/audifinns/filedata/fetch?d=1749452308&id=1986313#page=12"
+  },
+  {
+    "hw": "7P0 907 801 F",
+    "sw": "7P0 907 801 F / 1201",
+    "name": "J540 EPB H51",
+    "dataset": "EV_ParkbA7 000006",
+    "kind": "epb",
+    "scope": "Volkswagen Touareg 7P, блок 53 VCDS, набор параметров A001. Физические адреса CAN требуют сверки.",
+    "source": "https://forums.ross-tech.com/index.php?threads/47605/",
+    "corroboration": "https://forums.ross-tech.com/index.php?threads/57163/"
+  },
+  {
+    "hw": "7P0 907 801 G",
+    "sw": "7P0 907 801 G / 1201",
+    "name": "J540 EPB H51",
+    "dataset": "EV_ParkbA7 000006",
+    "kind": "epb",
+    "scope": "Volkswagen Touareg 7P6, блок 53 VCDS. Физические адреса CAN требуют сверки.",
+    "source": "https://forums.ross-tech.com/index.php?threads/25679/",
+    "corroboration": "https://www.motor-talk.de/forum/komfortsteuergeraet-46-t7157200.html"
+  }
+]

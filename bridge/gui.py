@@ -207,9 +207,12 @@ class Handler(BaseHTTPRequestHandler):
         if not self._local():
             return self._send(403, b"forbidden", "text/plain")
         path = self.path.split("?")[0]
+        if getattr(self.server, "observe_only", False) and path not in (
+                "/observe", "/api/activity", "/icon.svg", "/icon.ico", "/logo.svg"):
+            return self._send(404, b"", "text/plain")
         if path == "/":
             return self._send(200, PAGE.encode("utf-8"), "text/html; charset=utf-8")
-        if path == "/monitor":
+        if path in ("/monitor", "/observe"):
             return self._send(200, (HOME / "bridge" / "monitor.html").read_bytes(), "text/html; charset=utf-8")
         if path == "/history":
             return self._send(200, (HOME / "bridge" / "history.html").read_bytes(), "text/html; charset=utf-8")
@@ -246,6 +249,8 @@ class Handler(BaseHTTPRequestHandler):
         self._send(404, b"not found", "text/plain")
 
     def do_POST(self) -> None:
+        if getattr(self.server, "observe_only", False):
+            return self._send(405, b"", "text/plain")
         if not self._local():
             return self._send(403, b"forbidden", "text/plain")
         length = int(self.headers.get("Content-Length") or 0)
@@ -282,8 +287,9 @@ class Handler(BaseHTTPRequestHandler):
         self._send(404, b"not found", "text/plain")
 
 
-def make_server(port: int = PORT) -> ThreadingHTTPServer:
+def make_server(port: int = PORT, observe_only: bool = False) -> ThreadingHTTPServer:
     httpd = ThreadingHTTPServer((HOST, port), Handler)
+    httpd.observe_only = observe_only
     httpd.daemon_threads = True
 
     def stop() -> None:
@@ -320,9 +326,11 @@ def _main() -> None:
     srv.session.activity.source = "Ручное окно"
     from .jobs import ON_STATE
     ON_STATE.append(srv.session.publish_state)
-    url = f"http://{HOST}:{PORT}/monitor"
+    observing = "--observe" in sys.argv
+    port = 8767 if observing else PORT
+    url = f"http://{HOST}:{port}/{'observe' if observing else 'monitor'}"
     try:
-        httpd = make_server()
+        httpd = make_server(port, observe_only=observing)
     except OSError:
         webbrowser.open(url)          # окно уже запущено - просто показать его
         return

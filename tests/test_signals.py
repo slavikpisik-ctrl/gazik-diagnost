@@ -4,6 +4,7 @@ import json
 import pytest
 
 from bridge import server as srv
+from bridge import experience
 from bridge import signaldb as sd
 from bridge.session import Session
 from pathlib import Path
@@ -38,6 +39,54 @@ def test_find_repos_by_brand_key():
     assert sd.year_ok({"to": 2023, "years": [2025], "from": 2027}, 2025)
 
 
+def test_haval_jolion_workshop_terms_and_recorded_wheel_speeds():
+    cmds = sd.commands(ROOT, "Haval-Jolion", 2024)
+    for query, pid in [("наддув", "010F"), ("пропуски", "0181"), ("температура масла", "0107")]:
+        assert any(c.pid == pid for c in sd.search(cmds, query))
+    wheels, = sd.search(cmds, "скорость колёс")
+    assert (wheels.hdr, wheels.rax, wheels.pid) == ("782", "7C2", "6303")
+    values = sd.decode(wheels, bytes.fromhex("62630300290026002900260028"))
+    assert [values[f"JOLION_{side}_VSS"][1] for side in (
+        "FRONT_LEFT", "FRONT_RIGHT", "REAR_LEFT", "REAR_RIGHT")] == [2.30625, 2.1375, 2.30625, 2.1375]
+
+
+def test_running_bridge_sees_discovered_and_replaced_profiles(tmp_path):
+    import os
+    directory = sd.obdb_dir(tmp_path)
+    directory.mkdir(parents=True)
+    assert sd.repos(tmp_path) == []
+    profile = directory / "BYD-Example.json"
+    profile.write_text('{"default":{"commands":[]}}', encoding="utf-8")
+    assert sd.find_repos(tmp_path, "BYD", "Example") == ["BYD-Example"]
+    assert not sd.commands(tmp_path, "BYD-Example")
+    staging = profile.with_suffix(".tmp")
+    staging.write_text('{"default":{"commands":[{"cmd":{"01":"0C"}}]}}', encoding="utf-8")
+    os.replace(staging, profile)
+    assert [cmd.pid for cmd in sd.commands(tmp_path, "BYD-Example")] == ["0C"]
+
+
+def test_signal_profile_prefers_exact_model_across_brand_group(monkeypatch):
+    monkeypatch.setattr(sd, "repos", lambda _: [
+        "Audi", "Audi-A3", "Audi-A3-e-tron", "Audi-Q5", "Audi-SQ5", "BYD", "BYD-Sealion-6",
+        "Aiways-U5", "Chery", "GAC-Aion-V", "Haval", "MG-MG7", "Opel-Corsa", "VauxhallOpel-Corsa-e", "VauxhallOpel-Mokka",
+        "Volkswagen", "Volkswagen-ID7-Tourer",
+    ])
+    assert sd.find_repos(ROOT, "china", "Sealion 6") == ["BYD-Sealion-6", "BYD"]
+    assert sd.find_repos(ROOT, "china", "MG7")[0] == "MG-MG7"
+    assert sd.find_repos(ROOT, "china", "Aion V") == ["GAC-Aion-V"]
+    assert sd.find_repos(ROOT, "china", "U5") == ["Aiways-U5"]
+    assert sd.find_repos(ROOT, "vag", "A3") == ["Audi-A3", "Audi"]
+    assert sd.find_repos(ROOT, "Audi", "Q5") == ["Audi-Q5", "Audi"]
+    assert sd.find_repos(ROOT, "Opel", "Corsa") == ["Opel-Corsa"]
+    assert sd.find_repos(ROOT, "Opel", "Corsa-e") == ["VauxhallOpel-Corsa-e"]
+    assert sd.find_repos(ROOT, "psa", "Mokka") == ["VauxhallOpel-Mokka"]
+    assert sd.find_repos(ROOT, "Vauxhall", "Mokka") == ["VauxhallOpel-Mokka"]
+    with pytest.raises(ValueError, match="Volkswagen-ID7-Tourer"):
+        sd.find_repos(ROOT, "vag", "ID7")
+    assert sd.find_repos(ROOT, "Audi", "модели нет") == ["Audi"]
+    assert sd.find_repos(ROOT, "china", "модели нет") == []
+
+
 def test_signals_read_on_sim_remembers_support(s, home):
     s.connect("sim", "kia")
     s.obd_scan()                                         # VIN -> опыт машины
@@ -51,6 +100,54 @@ def test_signals_read_on_sim_remembers_support(s, home):
     rec = json.loads(next((home / "logs" / "garage").glob("*.json")).read_text(encoding="utf-8"))
     assert rec["support"]["7C6.7CE.22B002"] is True
     assert any(v is False for v in rec["support"].values())          # чего блоки не знают - запомнено
+
+
+def test_signal_read_uses_requested_ecu_and_retries_silence(s, home, monkeypatch):
+    s.connect("sim", "kia")
+    s.obd_scan()
+    cmd = sd.Command("test", "7DF", "7E8", "01", "31", [{"id": "distance", "name": "Distance",
+                                                          "fmt": {"len": 16, "unit": "kilometers"}}])
+    monkeypatch.setattr(s, "_signal_cmds", lambda *_: ([cmd], ["test"]))
+    vin = s.session.vin
+    old = experience.load(home, vin)
+    old["support"] = {cmd.key: False}
+    experience.save(home, old)
+
+    gearbox = (0x7E9, bytes.fromhex("4131AC8F"))
+    engine = (0x7E8, bytes.fromhex("4131BD18"))
+    replies = iter([[gearbox], [gearbox, engine]])
+    monkeypatch.setattr(s, "_obd", lambda *_: next(replies))
+
+    assert "ответили на 0 запросов из 1" in s.signals_read("test")
+    assert cmd.key not in experience.support(home, vin)
+    answer = s.signals_read("test")
+    assert "Distance: 48408 км" in answer and "44175" not in answer
+    assert experience.support(home, vin)[cmd.key] is True
+
+
+def test_signal_read_reuses_functional_replies_only_in_current_round(s, monkeypatch):
+    s.connect("sim", "kia")
+    engine = sd.Command("test", "7DF", "7E8", "01", "31", [
+        {"id": "engine", "name": "Engine distance", "fmt": {"len": 16, "unit": "kilometers"}},
+    ])
+    gearbox = sd.Command("test", "7DF", "7E9", "01", "31", [
+        {"id": "gearbox", "name": "Gearbox distance", "fmt": {"len": 16, "unit": "kilometers"}},
+    ])
+    monkeypatch.setattr(s, "_signal_cmds", lambda *_: ([engine, gearbox], ["test"]))
+    replies = iter([
+        [(0x7E9, bytes.fromhex("4131AC8F")), (0x7E8, bytes.fromhex("4131BD18"))],
+        [(0x7E9, bytes.fromhex("4131AC90")), (0x7E8, bytes.fromhex("4131BD19"))],
+    ])
+    sent = []
+
+    def obd(_, request, timeout):
+        sent.append(request)
+        return next(replies)
+
+    monkeypatch.setattr(s, "_obd", obd)
+    result = s.signals_read("test", rounds=2)
+    assert sent == [b"\x01\x31"] * 2
+    assert "Engine distance: 48409 км" in result and "Gearbox distance: 44176 км" in result
 
 
 def test_case_note_and_garage(s, home):
@@ -75,3 +172,13 @@ def test_dbc_decode_intel_and_motorola(tmp_path):
     rpm, temp = msgs[832].signals
     assert rpm.value(data) == 800 and temp.value(data) == 90
     assert sd.dbc_for(ROOT, "hyundai-kia")
+
+
+def test_dbc_decode_uses_matching_frame_length_and_handles_ties(tmp_path):
+    first, second = tmp_path / "a.dbc", tmp_path / "b.dbc"
+    first.write_text("BO_ 512 Other_Message: 8 XXX\nBO_ 513 Other_2: 4 XXX\n", encoding="utf-8")
+    second.write_text("BO_ 512 Target_Message: 4 XXX\nBO_ 513 Target_2: 4 XXX\n", encoding="utf-8")
+    lines = sd.dbc_decode([first, second], [(0, 512, bytes(4)), (0, 513, bytes(4))])
+    assert lines[0].startswith("По базе b:") and "Target_Message" in lines[1]
+    ambiguous = sd.dbc_decode([first, second], [(0, 513, bytes(4))])
+    assert len(ambiguous) == 1 and "совпали несколько баз" in ambiguous[0]
