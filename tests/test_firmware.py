@@ -27,14 +27,13 @@ def test_changan_dates_and_factory_mark():
     assert fw.made_date(v) == date(2024, 2, 16)
     assert fw.programmed(v) == (date(2024, 2, 23), False)
     assert fw.show(0xF184, v[0xF184], fw.made_date(v)) == "23.02.2024, код сканера пустой"
-    assert "заводская" in fw.factory_only(v) and fw.reflash_note(v) is None
+    assert "заводская" in fw.programming_note(v)
 
 
 def test_reflash_seen():
     v = {0xF18B: bytes.fromhex("20230105"), 0xF199: bytes.fromhex("20240610"), 0xF198: b"DLR4711\0"}
-    note = fw.reflash_note(v)
+    note = fw.programming_note(v)
     assert note and "перешивали" in note and "10.06.2024" in note
-    assert fw.factory_only(v) is None
 
 
 def test_verdict_against_workshop_base(tmp_path):
@@ -46,7 +45,7 @@ def test_verdict_against_workshop_base(tmp_path):
     before = fw.remember(tmp_path, "Changan", "engine", "CAL1", "BBBB0002", c)
     assert "ВНИМАНИЕ" in " ".join(fw.verdict(before, "BBBB0002", c))
     before = fw.remember(tmp_path, "Changan", "engine", "CAL1", "CCCC0003", a)      # та же машина, другая сумма
-    assert "между визитами" in " ".join(fw.verdict(before, "CCCC0003", a))
+    assert "CVN был AAAA0001, сейчас CCCC0003" in " ".join(fw.verdict(before, "CCCC0003", a))
     assert a not in (tmp_path / "learned" / "firmware.json").read_text("utf-8")   # VIN в файл не пишем
 
 
@@ -120,3 +119,71 @@ def test_no_calid_no_cross_car_verdict(s, home):
     base.parent.mkdir(parents=True, exist_ok=True)
     base.write_text(json.dumps({"?|engine|без CALID": [{"cvn": "11111111", "car": "x", "t": "2026-11-28"}]}), "utf-8")
     assert "ВНИМАНИЕ" not in s.firmware()
+
+
+def test_firmware_compares_with_last_reading_of_same_car(s):
+    s.connect("sim")
+    s.obd_scan()
+    engine = s.session.transport.car.ecu("engine")
+    initial = engine.cvn
+    changed = bytes.fromhex("99999999")
+    for cvn, expect_change in [(initial, False), (changed, True), (changed, False),
+                               (initial, True), (initial, False)]:
+        engine.cvn = cvn
+        out = s.firmware()
+        assert ("ВНИМАНИЕ: на этой же машине" in out) == expect_change, out
+        if not expect_change and "впервые" not in out:
+            assert "совпадает с последним чтением" in out, out
+
+
+@pytest.mark.parametrize("did,raw", [(0xF199, "20231101"), (0xF184, "170B0100000000")])
+def test_firmware_reports_programming_before_manufacture(s, did, raw):
+    s.connect("sim")
+    engine = s.session.transport.car.ecu("engine")
+    engine.dids[did] = bytes.fromhex(raw)
+    out = s.firmware()
+    assert "01.11.2023 раньше даты изготовления блока 02.11.2023" in out, out
+    assert "последняя отметка прошивки - заводская" not in out
+    assert "Блок перешивали после изготовления" not in out
+
+
+def test_brand_reference_on_sim(s, home):
+    s.connect("sim")
+    assert "совпадает с эталоном марки" in s.firmware()
+    engine = s.session.transport.car.ecu("engine")
+    engine.cvn = bytes.fromhex("99999999")
+    out = s.firmware()
+    assert "CVN 99999999 отличается от эталона марки (1A2B3C4D)" in out
+    assert "добавить в словарь" not in out
+    engine.calid = b"SIMCAL0043"
+    path = home / "brands" / "sim" / "firmware.json"
+    before = path.read_bytes()
+    out = s.firmware()
+    assert "добавить в словарь" in out and "SIMCAL0043" in out
+    assert path.read_bytes() == before
+    engine.dids[0xF199] = bytes.fromhex("20240610")
+    assert "добавить в словарь" not in s.firmware()
+    engine.calid = None
+    assert "эталоном марки" not in s.firmware()
+
+
+def test_reference_uses_module_and_calid(tmp_path):
+    path = tmp_path / "firmware.json"
+    path.write_text('{"engine":{"A":["01020304","99aabbcc"]},"gearbox":{"A":["12345678"]}}')
+    notes = fw.reference_notes(path, "engine", ["A", "B"], ["99AABBCC", "12345678"], {})
+    assert len(notes) == 1 and "A" in notes[0] and "совпадает" in notes[0]
+    assert not fw.reference_notes(path, "engine", ["A"], ["01020304", "12345678"], {})
+    assert "отличается" in fw.reference_notes(path, "gearbox", ["A"], ["01020304"], {})[0]
+    path.write_text("{")
+    assert "проверить словарь" in fw.reference_notes(path, "engine", ["A"], ["01020304"], {})[0]
+
+
+def test_complete_mode09_pairs():
+    ids = b"CAL-A".ljust(16, b"\0") + b"CAL-B".ljust(16, b"\0")
+    assert fw.parse_calids([bytes.fromhex("490402") + ids]) == ["CAL-A", "CAL-B"]
+    assert not fw.parse_calids([bytes.fromhex("490402") + ids[:16]])
+    assert not fw.parse_calids([bytes.fromhex("490402") + bytes(16) + ids[16:]])
+    assert not fw.parse_cvns([bytes.fromhex("49060201020304")])
+    fragments = [bytes([0x49, 0x04, i + 1]) + ids[i*4:i*4 + 4] for i in range(8)]
+    assert fw.parse_calids(fragments[::-1], is_can=False) == ["CAL-A", "CAL-B"]
+    assert not fw.parse_calids(fragments[4:], is_can=False)

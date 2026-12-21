@@ -106,3 +106,76 @@ def test_ftdi_bus_identifier_preserves_exact_product_id():
     identifier = r"FTDIBUS\VID_0403+PID_6001+SERIAL\0000"
     assert hw_hints.USB_ID.match(identifier).groups() == ("0403", "6001")
     assert hw_hints.USB_ID.match(r"FTDIBUS\COMPORT&VID_0403&PID_6001").groups() == ("0403", "6001")
+
+
+# --- ELM327: следы в Windows и поиск, когда драйвер Сканматика уже стоит -------------------------
+MAC = "001DA568988B"
+ELM_TRACE = json.dumps({"dev": [], "drv": "", "elm": [
+    {"FriendlyName": "OBDII", "Status": "OK", "Class": "Bluetooth", "Present": True,
+     "InstanceId": f"BTHENUM\\DEV_{MAC}\\7&1A2B&0&BLUETOOTHDEVICE_{MAC}"},
+    {"FriendlyName": "Стандартный последовательный порт по соединению Bluetooth (COM5)", "Status": "OK",
+     "Class": "Ports", "Present": True,
+     "InstanceId": f"BTHENUM\\{{00001101-0000-1000-8000-00805F9B34FB}}_LOCALMFG&0002\\7&1A2B&0&{MAC}_C00000000"},
+    {"FriendlyName": "V-LINK", "Status": "Unknown", "Class": "Bluetooth", "Present": False,
+     "InstanceId": "BTHENUM\\DEV_AABBCCDDEEFF\\7&1&0&BLUETOOTHDEVICE_AABBCCDDEEFF"},
+    {"FriendlyName": "ScanX", "Status": "OK", "Class": "Bluetooth", "Present": True,
+     "InstanceId": "BTHLE\\DEV_112233445566\\7&1&0&112233445566"},
+    {"FriendlyName": "USB-SERIAL CH340", "Status": "Error", "Class": "", "Present": True,
+     "InstanceId": "USB\\VID_1A86&PID_7523\\5&1"},
+    {"FriendlyName": "USB Serial Port (COM7)", "Status": "Unknown", "Class": "Ports", "Present": False,
+     "InstanceId": "FTDIBUS\\VID_0403+PID_6001+A1\\0000"},
+    {"FriendlyName": "Car2diag", "Status": "OK", "Class": "USB", "Present": True,
+     "InstanceId": "USB\\VID_0403&PID_FA3F\\1"}]}, ensure_ascii=False)
+
+
+def test_elm_traces_name_port_and_missing_driver():
+    lines = hw_hints.elm_lines(ELM_TRACE)
+    assert len(lines) == 5, lines
+    assert "«OBDII»" in lines[0] and "port='COM5'" in lines[0]
+    assert "COM-порта нет" in lines[1] and "сейчас не на связи" in lines[1]
+    assert "Bluetooth LE «ScanX»" in lines[2] and "adapter='ble'" in lines[2]
+    assert "CH340" in lines[3] and "драйвера нет" in lines[3]
+    assert "FTDI" in lines[4] and "сейчас не воткнут" in lines[4]
+    assert hw_hints.elm_lines("мусор") == [] and hw_hints.elm_lines("[]") == []
+
+
+def test_ready_j2534_driver_hides_only_its_own_hint():
+    devices = [{"FriendlyName": "SCANMATIK 2", "Status": "OK", "InstanceId": "USB\\VID_20A2&PID_0001\\1"},
+               {"FriendlyName": "USB2.0-Serial", "Status": "Error", "InstanceId": "USB\\VID_1A86&PID_7523\\1"}]
+    assert len(hw_hints.hints_from(devices)) == 2
+    (only,) = hw_hints.hints_from(devices, j2534_ready=True)
+    assert "CH340" in only
+
+
+def test_search_with_scanmatik_driver_still_reports_elm(monkeypatch, tmp_path):
+    from bridge import monitor, server
+    from bridge.transports import TransportError, ble, elm327, j2534
+    driver = {"name": "SM2 USB", "vendor": "Scanmatik", "usable": True, "dll": "smj2534.dll", "dll_bits": 32,
+              "helper": True}
+    near = [{"address": "AA:BB:CC:DD:EE:01", "name": "Мой адаптер", "rssi": -40, "uuids": [], "elm": False}]
+    monkeypatch.setattr(j2534, "list_devices", lambda: [driver])
+    monkeypatch.setattr(elm327, "list_serial_ports", lambda: [])
+    monkeypatch.setattr(ble, "available", lambda: True)
+    monkeypatch.setattr(ble, "list_devices", lambda *a: near)
+    monkeypatch.setattr(ble, "LAST_ERROR", "")
+    monkeypatch.setattr(hw_hints, "windows_inventory", lambda *a, **k: ([], []))
+    monkeypatch.setattr(hw_hints, "windows_hints", lambda **k: [])
+    monkeypatch.setattr(hw_hints, "adapter_trace", lambda *a: ([], hw_hints.elm_lines(ELM_TRACE)))
+    text = server.adapters()
+    assert "«OBDII»" in text and "«Мой адаптер» ble:AA:BB:CC:DD:EE:01" in text
+
+    # В журнал попадает находка, а не заголовок отчёта.
+    logged = monitor.summary("adapters", text)
+    assert "COM: не найдено" in logged and "OBDII" in logged and "SM2 USB" in logged
+
+    class Absent:
+        def __init__(self, **kwargs):
+            pass
+
+        def open(self):
+            raise TransportError("адаптер не подключён к компьютеру")
+    monkeypatch.setattr(j2534, "J2534Transport", Absent)
+    monkeypatch.setattr(hw_hints, "windows_usb", lambda: [])
+    answer = server.connect()
+    assert "ДРАЙВЕР ЕСТЬ, АДАПТЕРА НЕТ" in answer and "ELM327: COM-портов нет" in answer
+    assert "«OBDII»" in answer and "«Мой адаптер»" in answer

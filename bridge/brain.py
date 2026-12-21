@@ -21,7 +21,7 @@ TESTS: Dict[str, Tuple[int, str, Tuple[str, ...]]] = {
                      ("misfire_cyl", "misfire_random", "ckp_cmp")),
     "o2_test": (1, "мотор прогрет: держать 2500, три раза бросить газ до холостого",
                 ("o2_sensor", "o2_rear", "catalyst")),
-    "battery_test": (2, "зажигание выключено 1 мин, потом завести по команде и включить фары/печку",
+    "battery_test": (2, "Мотор заглушен, зажигание включено. Через 3 секунды после начала замера заведи мотор",
                      ("battery", "charging")),
     "warmup_test": (15, "холодный мотор: завести и оставить на холостом, не газовать (фоном до 40 мин)",
                     ("thermostat", "overheat")),
@@ -78,6 +78,7 @@ class State:
     done: List[Tuple[str, List[str]]] = field(default_factory=list)   # (тест, выводы)
     diagnosed: bool = False
     diesel: bool = False                                           # дизельный тест - только дизелю
+    battery_load_after: float = 0.0    # задержка включения нагрузки при последней проверке АКБ
 
 
 DIESEL_WORDS = ("дизел", "diesel", "crdi", "tdi", "dci", "hdi", "cdi", "jtd", "d4ea", "d4cb", "d4hb", "солярк")
@@ -109,6 +110,9 @@ def read_journal(path: Optional[Path]) -> State:
                 confirmed = e.get("confirmed") or ()
                 verdicts += [f"{name}_ok" for name in ("rail", "boost", "egr") if name in confirmed]
             st.done.append((kind, verdicts))
+            if kind == "battery_test":
+                delay = e.get("load_after")
+                st.battery_load_after = delay if type(delay) in (int, float) and 0 < delay <= 30 else 0.0
     return st
 
 
@@ -134,6 +138,10 @@ def pick(st: State, can_obd: bool = True) -> Tuple[Optional[str], List[Tuple[str
             and (len(top) == 1 or top[0][1] > top[1][1])):
         return None, top
     best, best_val = None, 0.0
+    # После единственной попытки без результата тест АКБ снова участвует в обычном выборе.
+    battery_attempts = [verdicts for test, verdicts in st.done if test == "battery_test"]
+    if len(battery_attempts) == 1 and battery_attempts[0] in ([], ["incomplete"]):
+        del latest["battery_test"]
     for test, (cost, _say, covers) in TESTS.items():
         if test in latest or (test in ONLY_DIESEL and not st.diesel) or (test in ONLY_PETROL and st.diesel):
             continue
@@ -163,7 +171,14 @@ def render(st: State, names: Dict[str, str], plans: Dict[str, List[str]], can_ob
     if test:
         cost, say, covers = TESTS[test]
         sep = [names.get(k, k) for k, _ in top if k in covers]
-        lines.append(f"СЛЕДУЮЩИЙ ШАГ: {test}() (~{cost} мин). Скажи человеку: «{say}», потом вызывай.")
+        call = f"{test}()"
+        if test == "battery_test" and any(kind == test for kind, _ in st.done):
+            say = "Предыдущий замер неполный. Проверь связь с адаптером. " + say
+            if st.battery_load_after:
+                delay = f"{st.battery_load_after:g}"
+                call = f"battery_test(load_after={delay})"
+                say += f". Через {delay} с после пуска включи фары, обогрев и вентилятор"
+        lines.append(f"СЛЕДУЮЩИЙ ШАГ: {call} (~{cost} мин). Скажи человеку: «{say}», потом вызывай.")
         lines.append("Зачем: проверит " + " / ".join(sep) + ".")
     elif top:
         key = top[0][0]

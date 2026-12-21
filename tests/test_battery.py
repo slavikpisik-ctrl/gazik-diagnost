@@ -40,10 +40,32 @@ def test_rules():
     assert keys(loaded) == ["ok"] and loaded.load_v == 13.85
     weak_gen = battery.analyze(_rec(run=13.6, load_after=6, sag=0.9), load_after=6)
     assert "charging" in keys(weak_gen)
-    browned = battery.analyze(_rec(gap=True))
-    assert any("ниже 7 В" in why for _, why in browned.verdicts)
     no_rpm = battery.analyze(_rec(rpm_ok=False))                   # обороты не читаются - пуск по зарядке
     assert no_rpm.started and keys(no_rpm) == ["ok"]
+
+
+def test_missing_voltage_is_not_a_measurement():
+    # Пропуск в начале прокрутки и разрыв связи после пуска.
+    late_gap = _rec()
+    t, _, rpm = late_gap[-1]
+    late_gap[-1] = (t, None, rpm)
+    for rows in (_rec(gap=True), late_gap):
+        res = battery.analyze(rows)
+        assert keys(res) == ["incomplete"]
+        assert "Пропуски измерения" in battery.render(res)
+    assert keys(battery.analyze(_rec(gap=True, crank_min=8.7))) == ["battery_weak"]
+
+
+def test_incomplete_phases():
+    assert keys(battery.analyze([(0, 12.6, 0)])) == ["incomplete"]
+    running = battery.analyze([(0, 12.1, 810), (1, 12.3, 830)])
+    assert running.rest is None and running.run_v == 12.2
+    assert keys(running) == ["charging"]
+    missed_crank = battery.analyze([(0, 12.5, 0), (1, None, None), (2, 14.0, 820)])
+    assert missed_crank.rest == 12.5 and missed_crank.run_v == 14.0
+    assert keys(missed_crank) == ["incomplete"]
+    assert keys(battery.analyze(_rec()[:85])) == ["incomplete"]  # до замера на ХХ
+    assert keys(battery.analyze(_rec(), load_after=25)) == ["incomplete"]
 
 
 def test_render_orders_plan():
@@ -68,6 +90,24 @@ def test_tool_on_emulator(home, monkeypatch):
     srv.connect("sim")
     assert "в норме" in srv.battery_test()
     srv.session.detach()
+
+
+def test_tool_on_emulator_with_voltage_gap(home, monkeypatch):
+    from bridge import server as srv
+    from bridge.session import Session
+    monkeypatch.setattr(srv, "session", Session(home))
+    srv.connect("sim")
+    transport = srv.session.need()
+    voltage = transport.voltage
+    records = []
+    monkeypatch.setattr(srv.session, "write_journal", records.append)
+    monkeypatch.setattr(transport, "voltage", lambda: None if 6 < transport.sim_clock() < 7 else voltage())
+    try:
+        report = srv.battery_test()
+        assert "Пропуски измерения" in report and "Замер неполный" in report
+        assert records[-1]["verdicts"] == ["incomplete"]
+    finally:
+        srv.session.detach()
 
 
 def test_tool_over_elm327(home, monkeypatch):

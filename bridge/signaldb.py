@@ -33,8 +33,9 @@ BRAND_MAKES = {
     "opel": ["Opel", "VauxhallOpel"], "vauxhall": ["Vauxhall", "VauxhallOpel"],
     "chrysler": ["Chrysler", "Jeep", "Dodge", "Ram"],
     "subaru": ["Subaru"], "mitsubishi": ["Mitsubishi"],
-    "china": ["Chery", "Haval", "Geely", "Changan", "BYD", "Great-Wall", "Li-Auto", "Exeed", "Omoda", "MG",
-              "GAC", "Aiways"],
+    "china": ["Chery", "Haval", "Geely", "Changan", "Deepal", "BYD", "Great-Wall", "Li-Auto", "Exeed", "Omoda",
+              "MG", "GAC", "Aiways"],
+    "changan": ["Changan", "Deepal"],
 }
 
 
@@ -47,36 +48,79 @@ def obdb_dir(home: Path) -> Path:
     return home / "signals" / "obdb"
 
 
+def evpids_dir(home: Path) -> Path:
+    """ev-obd-pids (github.com/iternio/ev-obd-pids, Apache-2.0) - электромобили, файлы «<Марка>-<Модель> EV-ABRP»."""
+    return home / "signals" / "evpids"
+
+
+def _signal_dirs(home: Path) -> List[Path]:
+    return [d for d in (obdb_dir(home), evpids_dir(home)) if d.is_dir()]
+
+
 def repos(home: Path) -> List[str]:
-    try:
-        with os.scandir(obdb_dir(home)) as entries:
-            return sorted(entry.name[:-5] for entry in entries if entry.name.lower().endswith(".json") and entry.is_file())
-    except (FileNotFoundError, NotADirectoryError):
-        return []
+    names = set()
+    for folder in _signal_dirs(home):
+        try:
+            with os.scandir(folder) as entries:
+                names |= {entry.name[:-5] for entry in entries
+                          if entry.name.lower().endswith(".json") and entry.is_file()}
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+    return sorted(names)
 
 
-def find_repos(home: Path, make: str, model: str = "") -> List[str]:
+_EV_SUFFIX = " EV-ABRP"
+_YEAR_RE = re.compile(r"\b(?:19|20)\d\d\b")
+
+
+def repo_title(repo: str) -> str:
+    """Название профиля без служебного хвоста ev-obd-pids: его и показываем человеку."""
+    return repo[:-len(_EV_SUFFIX)] if repo.endswith(_EV_SUFFIX) else repo
+
+
+@lru_cache(maxsize=16384)
+def _repo_key(repo: str) -> str:
+    title = repo_title(repo)
+    return _norm(_YEAR_RE.sub("", title) if title != repo else title)
+
+
+def _by_year(models: List[str], year: int) -> List[str]:
+    """У ev-obd-pids бывает по файлу на поколение (I-Pace 2019 / 2021): оставить одно, ближайшее к году машины."""
+    dated = [(int(m.group()), repo) for repo in models if repo.endswith(_EV_SUFFIX)
+             for m in [_YEAR_RE.search(repo)] if m]
+    if len(dated) < 2:
+        return models
+    past = [item for item in dated if year and item[0] <= year]
+    keep = max(past)[1] if past else (min(dated)[1] if year else max(dated)[1])
+    drop = {repo for _, repo in dated if repo != keep}
+    return [repo for repo in models if repo not in drop]
+
+
+def find_repos(home: Path, make: str, model: str = "", year: int = 0) -> List[str]:
     """Точная модель и общий профиль её марки. Похожие модели подсказываем отдельно."""
-    all_repos = [(repo, _norm(repo)) for repo in repos(home)]
+    all_repos = [(repo, _repo_key(repo)) for repo in repos(home)]
     makes = BRAND_MAKES.get(make.strip().lower(), [make.strip()])
     nm = _norm(model)
     exact: Dict[str, List[str]] = {}
     general: Dict[str, List[str]] = {}
-    similar: List[str] = []
+    similar: Dict[str, List[str]] = {}
     for mk in makes:
         nmk = _norm(mk)
         general[nmk] = [repo for repo, key in all_repos if key == nmk]
         if nm:
             same_model = [repo for repo, key in all_repos if key == nmk + nm]
             if same_model:
-                exact[nmk] = same_model
-            similar.extend(repo for repo, key in all_repos if key.startswith(nmk) and nm in key[len(nmk):])
+                exact[nmk] = _by_year(same_model, year)
+            for repo, key in all_repos:
+                if key.startswith(nmk) and nm in key[len(nmk):]:
+                    similar.setdefault(key, []).append(repo)
     if len(exact) == 1:
         mark, models = next(iter(exact.items()))
         return models + general[mark]
     if exact or similar:
-        choices = [repo for models in exact.values() for repo in models] if exact else similar
-        raise ValueError("Уточни марку и модель. Подходящие названия в OBDb — " + ", ".join(choices[:10]))
+        choices = [repo for models in (exact or similar).values() for repo in models]
+        titles = list(dict.fromkeys(repo_title(repo) for repo in choices))
+        raise ValueError("Уточни марку и модель. Подходящие названия в OBDb — " + ", ".join(titles[:10]))
     concrete = general.get(_norm(make), [])
     if concrete or nm:
         return concrete
@@ -89,9 +133,125 @@ def _load(path: Path, mtime_ns: int, size: int, inode: int) -> Dict[str, dict]:
 
 
 def load(home: Path, repo: str) -> Dict[str, dict]:
-    path = obdb_dir(home) / f"{repo}.json"
-    stat = path.stat()
-    return _load(path, stat.st_mtime_ns, stat.st_size, stat.st_ino)
+    for folder in (obdb_dir(home), evpids_dir(home)):
+        path = folder / f"{repo}.json"
+        try:
+            stat = path.stat()
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        return _load(path, stat.st_mtime_ns, stat.st_size, stat.st_ino)
+    raise FileNotFoundError(repo)
+
+
+# --- формулы ev-obd-pids («как в Torque»): A..ZZZ - байты ответа, {A:3} - бит, Signed(A), Int16(A,B)...
+# Формулы пришли из интернета: считаем только разобранное дерево из разрешённых узлов, без eval.
+import ast as _ast
+import re as _re
+
+_BYTE_RE = _re.compile(r"\b([A-Z]{1,3})\b")
+
+
+def _byte_index(name: str) -> int:
+    n = 0
+    for ch in name:
+        n = n * 26 + (ord(ch) - 64)
+    return n - 1
+
+
+def _prep(expr: str) -> str:
+    e = _re.sub(r"\b(?:INT|int|Int)(16|24)\(", r"Int\1(", expr)
+    e = _re.sub(r"(Int(?:16|24)\()([^()]*)\)", lambda m: m.group(1) + m.group(2).replace(":", ",") + ")", e)
+    e = _re.sub(r"\{([A-Za-z]{1,3}):(\d+)\}", r"_bit(\1,\2)", e)          # {A:3} - бит байта
+    e = _re.sub(r"\{([A-Za-z_][A-Za-z_0-9]*)\}", r"_ref('\1')", e)      # {voltage} - другой параметр
+    e = _re.sub(r"\b(?:Signed|signed|SIGNED)\(", "_signed(", e)
+    # байты: A..ZZZ (бывают и строчные: an, as - «as» к тому же слово Python) -> _b(номер)
+    e = _re.sub(r"(?<![\w'])([A-Za-z]{1,3})(?![\w(])", lambda m: f"_b({_byte_index(m.group(1).upper())})", e)
+    e = e.replace("&&", " and ").replace("||", " or ")
+    return _re.sub(r"!(?!=)", " not ", e)
+
+
+_FUNCS = {
+    "_b": None,                                           # байт ответа - подставляется в eval_expr
+    "_signed": lambda x: x - 256 if x >= 128 else x,
+    "_bit": lambda x, n: (int(x) >> int(n)) & 1,
+    "Int16": lambda a, b: a * 256 + b,
+    "Int24": lambda a, b, c: a * 65536 + b * 256 + c,
+}
+_ALLOWED = (_ast.Expression, _ast.BinOp, _ast.UnaryOp, _ast.BoolOp, _ast.Compare, _ast.Call, _ast.Name,
+            _ast.Load, _ast.Constant, _ast.Add, _ast.Sub, _ast.Mult, _ast.Div, _ast.LShift, _ast.RShift,
+            _ast.USub, _ast.UAdd, _ast.Not, _ast.And, _ast.Or, _ast.Eq, _ast.NotEq, _ast.Lt, _ast.LtE,
+            _ast.Gt, _ast.GtE, _ast.Mod, _ast.BitAnd, _ast.BitOr)
+
+
+def eval_expr(expr: str, data: bytes, known: Optional[Dict[str, object]] = None):
+    """Формула ev-obd-pids по байтам ответа (после эха). None - не хватает байт или формула не наша."""
+    known = known or {}
+    try:
+        tree = _ast.parse(_prep(expr), mode="eval")
+    except SyntaxError:
+        return None
+
+    def ev(n):
+        if not isinstance(n, _ALLOWED):
+            raise ValueError("узел")
+        if isinstance(n, _ast.Expression):
+            return ev(n.body)
+        if isinstance(n, _ast.Constant):
+            if isinstance(n.value, (int, float)) or (isinstance(n.value, str) and len(n.value) < 40):
+                return n.value
+            raise ValueError("константа")
+        if isinstance(n, _ast.Call):
+            if not isinstance(n.func, _ast.Name) or n.keywords:
+                raise ValueError("вызов")
+            if n.func.id == "_ref":
+                v = known.get(n.args[0].value) if n.args and isinstance(n.args[0], _ast.Constant) else None
+                if not isinstance(v, (int, float)):
+                    raise ValueError("нет параметра")
+                return v
+            if n.func.id == "_b":
+                if len(n.args) != 1 or not isinstance(n.args[0], _ast.Constant):
+                    raise ValueError("байт")
+                i = int(n.args[0].value)
+                if not 0 <= i < len(data):
+                    raise IndexError("мало байт")
+                return data[i]
+            fn = _FUNCS.get(n.func.id)
+            if fn is None:
+                raise ValueError("функция")
+            return fn(*[ev(a) for a in n.args])
+        if isinstance(n, _ast.UnaryOp):
+            v = ev(n.operand)
+            return {_ast.USub: lambda: -v, _ast.UAdd: lambda: +v, _ast.Not: lambda: not v}[type(n.op)]()
+        if isinstance(n, _ast.BoolOp):
+            vals = [ev(x) for x in n.values]
+            return all(vals) if isinstance(n.op, _ast.And) else any(vals)
+        if isinstance(n, _ast.Compare):
+            left = ev(n.left)
+            for op, right in zip(n.ops, n.comparators):
+                r = ev(right)
+                ok = {_ast.Eq: left == r, _ast.NotEq: left != r, _ast.Lt: left < r, _ast.LtE: left <= r,
+                      _ast.Gt: left > r, _ast.GtE: left >= r}[type(op)]
+                if not ok:
+                    return False
+                left = r
+            return True
+        l, r = ev(n.left), ev(n.right)
+        op = type(n.op)
+        if op in (_ast.LShift, _ast.RShift, _ast.BitAnd, _ast.BitOr):
+            l, r = int(l), int(r)
+            if op is _ast.LShift and r > 64:
+                raise ValueError("сдвиг")
+        return {_ast.Add: lambda: l + r, _ast.Sub: lambda: l - r, _ast.Mult: lambda: l * r,
+                _ast.Div: lambda: l / r, _ast.Mod: lambda: l % r, _ast.LShift: lambda: l << r,
+                _ast.RShift: lambda: l >> r, _ast.BitAnd: lambda: l & r, _ast.BitOr: lambda: l | r}[op]()
+
+    try:
+        v = ev(tree)
+    except (ValueError, IndexError, ZeroDivisionError, TypeError, KeyError, OverflowError):
+        return None
+    if isinstance(v, bool):
+        return int(v)
+    return round(v, 5) if isinstance(v, float) else v
 
 
 def year_ok(flt: Optional[dict], year: int) -> bool:
@@ -176,8 +336,10 @@ def bits(data: bytes, start: int, length: int) -> Optional[int]:
     return (v >> (len(data) * 8 - start - length)) & ((1 << length) - 1)
 
 
-def decode_signal(sig: dict, data: bytes):
+def decode_signal(sig: dict, data: bytes, known: Optional[Dict[str, object]] = None):
     fmt = sig.get("fmt", {})
+    if "expr" in fmt:                                     # ev-obd-pids: формула по байтам
+        return eval_expr(fmt["expr"], data, known)
     n = int(fmt.get("len", 8))
     start = int(fmt.get("bix", 0))
     raw = bits(data, start, n)
@@ -204,9 +366,12 @@ def decode(cmd: Command, payload: bytes) -> Dict[str, Tuple[str, object, str]]:
     """Ответ блока целиком (с эхом) -> {id: (название, значение, единица)}."""
     data = payload[cmd.echo_len():]
     out = {}
+    known: Dict[str, object] = {}
     for s in cmd.signals:
-        out[s.get("id", "?")] = (s.get("name", s.get("id", "?")), decode_signal(s, data),
-                                 s.get("fmt", {}).get("unit", ""))
+        val = decode_signal(s, data, known)
+        sid = s.get("id", "?")
+        known[sid[3:].lower() if sid.startswith("EV_") else sid] = val
+        out[sid] = (s.get("name", sid), val, s.get("fmt", {}).get("unit", ""))
     return out
 
 

@@ -187,32 +187,37 @@ def _resolve(brand: str, module: str) -> Tuple[BrandTable, Module]:
 def adapters() -> str:
     """Показать адаптеры на этом компьютере: COM-порты (ELM327), ELM327 по Bluetooth LE (поиск ~4 с),
     устройства J2534, эмулятор."""
-    from .transports import elm327, j2534
+    from concurrent.futures import ThreadPoolExecutor
+    from . import extras, hw_hints
+    from .transports import ble, elm327, j2534
+
+    devices = j2534.list_devices()
+    with ThreadPoolExecutor(max_workers=3) as pool:      # поиски независимы: ждём самый долгий, а не сумму
+        near_job = pool.submit(ble.list_devices) if ble.available() else None
+        pnp_job = pool.submit(hw_hints.windows_inventory, session.home, include_hints=True,
+                              j2534_ready=any(d["usable"] for d in devices))
+        trace_job = pool.submit(hw_hints.adapter_trace)
+        near = near_job.result() if near_job else []
+        usb, hints = pnp_job.result()
+        trace = trace_job.result()
 
     lines = ["ELM327 (COM-порты):"]
     ports = elm327.list_serial_ports()
     lines += [f"  {p['port']} - {p['description']}" for p in ports] or ["  не найдено"]
-    from .transports import ble
-    from . import extras
     lines.append("ELM327 по Bluetooth LE (без COM-порта):")
-    if not ble.available():
+    if near_job is None:
         lines.append("  не видно: нет пакета bleak - " + (extras.describe("bleak") or
                                                           "запусти SETUP заново (нужен интернет)"))
+    elif ble.LAST_ERROR:
+        lines.append(f"  {ble.LAST_ERROR}")
     else:
-        near = ble.list_devices()
-        elm = [d for d in near if d["elm"]]
-        if ble.LAST_ERROR:
-            lines.append(f"  {ble.LAST_ERROR}")
-        else:
-            lines += [f"  {d['name'] or 'без имени'} - port='ble:{d['address']}'" for d in elm] or \
-                [f"  похожих на ELM327 нет (рядом BLE-устройств: {len(near)}); адаптер в разъёме, "
-                 "зажигание включено, телефон от него отключён?"]
+        lines += [f"  {d['name'] or 'без имени'} - port='ble:{d['address']}'" for d in near if d["elm"]] or \
+            [f"  {ble.strangers(near)}"]
+    if trace is not None:
+        lines.append("ELM327 в Windows (сейчас и раньше):")
+        lines += [f"  {x}" for x in trace[1]] or ["  Windows не помнит ни одного: по USB не втыкали, "
+                                                  "по Bluetooth не сопрягали"]
     lines.append("J2534:")
-    devices = j2534.list_devices()
-    from .hw_hints import windows_inventory
-    usb, hints = windows_inventory(session.home, include_hints=not devices)
-    if not devices:
-        lines += [f"  {h}" for h in hints]
     for d in devices:
         fit = ("подходит" + (f" (через {d['dll_bits']}-битного помощника)" if d.get("helper") else "")
                if d["usable"] else
@@ -221,16 +226,16 @@ def adapters() -> str:
         lines.append(f"  '{d['name']}' ({d['vendor']}) - {fit}; драйвер {d['dll']}")
     if not devices:
         lines.append("  не найдено (нет драйвера или это не Windows)")
+    if hints:
+        lines.append("Что поправить:")
+        lines += [f"  {h}" for h in hints]
     if usb is not None:
         lines.append("USB (что видит Windows, без встроенного железа ноутбука):")
         lines += [f"  {u}" for u in usb] or ["  ничего - адаптер не дошёл до Windows (кабель, разъём USB, питание "
                                              "адаптера от OBD)"]
-    if any("scanmatik" in (d.get("vendor", "") + d.get("name", "")).lower() for d in devices):
-        from .hw_hints import scanmatik_trace
-        tr = scanmatik_trace()
-        if tr is not None:
-            lines.append("Сканматик в Windows:")
-            lines += [f"  {x}" for x in tr] or ["  ни устройства, ни USB-драйвера Сканматика Windows не знает"]
+    if trace is not None and any("scanmatik" in (d.get("vendor", "") + d.get("name", "")).lower() for d in devices):
+        lines.append("Сканматик в Windows:")
+        lines += [f"  {x}" for x in trace[0]] or ["  ни устройства, ни USB-драйвера Сканматика Windows не знает"]
     lines.append("Эмулятор (без машины): connect(adapter='sim') - выдуманная машина; "
                  "connect(adapter='sim', port='vw') - VW (или 'audi'); port='kia' - Kia; "
                  "port='leak' / 'pump' / 'lambda' / 'thermostat' / 'charging' / 'misfire' / 'catalyst' - типовые поломки; "
@@ -277,9 +282,10 @@ def _auto_transport(bitrate: int, proto: str) -> Transport:
                                 f"{exc}. Включи зажигание и проверь, что адаптер плотно в разъёме OBD.")
             notes.append(f"{p['port']}: не ELM327 или занят ({exc})")
     from .transports import ble
+    near: List[dict] = []
     if ble.available():
-        found = [d for d in ble.list_devices() if d["elm"]]
-        for d in found[:2]:
+        near = ble.list_devices()
+        for d in [d for d in near if d["elm"]][:2]:
             t = elm327.Elm327Transport(f"ble:{d['address']}", baudrate=38400, serial_factory=ble.ble_factory)
             try:
                 t.open()
@@ -301,7 +307,26 @@ def _auto_transport(bitrate: int, proto: str) -> Transport:
                         "если COM-порта так и нет - это Bluetooth LE: отвяжи от телефона, мост найдёт его сам"
                         + ("" if ble.available() else " (нужен пакет bleak - запусти SETUP заново)") + ", "
                         "Сканматик/Openport - поставь драйвер J2534 и воткни в USB.")
-    raise ToolError(_unplugged_hint(notes) + "Адаптер не найден. Проверено: " + "; ".join(notes))
+    raise ToolError(_unplugged_hint(notes) + _elm_hint(ports, near) +
+                    "Адаптер не найден. Проверено: " + "; ".join(notes))
+
+
+def _elm_hint(ports: List[dict], near: List[dict]) -> str:
+    """Драйвер Сканматика стоит всегда, поэтому про ELM327 говорим отдельно: мастер мог подключить его."""
+    from .hw_hints import adapter_trace, windows_hints
+    from .transports import ble
+    if ports:
+        return ""                                        # порты уже опрошены, причина - в «Проверено»
+    trace = adapter_trace()
+    known = trace[1] if trace else []
+    text = "ELM327: COM-портов нет"
+    if known:
+        text += "; Windows помнит: " + "; ".join(known[:3])
+        broken = [h for h in windows_hints(home=session.home) if "ереходник" in h]
+        text += "".join(f". {h.rstrip('.')}" for h in broken[:1])
+    if ble.available():
+        text += f"; Bluetooth LE: {ble.LAST_ERROR or ble.strangers(near)}"
+    return text + ". "
 
 
 def _unplugged_hint(notes: List[str]) -> str:
@@ -468,9 +493,10 @@ def disconnect() -> str:
     того, чему мост научился, уходит в общую базу (фоном, не задерживает)."""
     session.detach()
     from . import share
-    if share.consent(session.home):
+    home = session.home
+    if share.consent(home):
         import threading
-        threading.Thread(target=lambda: share.send(session.home, share.bundle(session.home)),
+        threading.Thread(target=lambda: share.send(home, share.bundle(home)),
                          daemon=True).start()
         return "Отключено. Опыт этой работы (обезличенно) уходит в общую базу."
     return "Отключено."
@@ -507,6 +533,8 @@ def _status_body() -> str:
     else:
         lines.append(_volts(session.transport))
     lines += session.keepalive.describe()
+    if getattr(session.transport, "recovered", 0):
+        lines.append(f"Блок бросал канал TP2.0, связь восстановлена: {session.transport.recovered} раз.")
     if session.journal_path is not None:
         lines.append(f"Журнал обмена: logs/sessions/{session.journal_path.name}")
     return "\n".join(lines)
@@ -1461,11 +1489,11 @@ def battery_test(max_seconds: float = 45, run_seconds: float = 8, load_after: fl
         for ts, v, rpm in samples:
             w.writerow([_cell(ts), _cell(v), _cell(rpm)])
     res = battery.analyze(samples, load_after)
-    session.write_journal({"t": time.time(), "kind": "battery_test", "samples": len(samples),
+    session.write_journal({"t": time.time(), "kind": "battery_test", "samples": len(samples), "load_after": load_after,
                            "verdicts": [k for k, _ in res.verdicts]})
     tail = f"\nЗамеров: {len(samples)}. Запись: {path}"
     if recovered:
-        tail += "\nАдаптер перезапускался от просадки - связь восстановлена."
+        tail += "\nПосле пропуска замера мост повторно настроил адаптер."
     return battery.render(res) + tail
 
 
@@ -3179,6 +3207,13 @@ def read_dtcs(brand: str, module: str = "all", mask: str = "0D") -> str:
         else:
             lines.append(f"  {_name(t, m)}: {info}")
     head = f"Ответили блоков: {len(lines)}, молчат: {silent}."
+    if (table.brand == "vag" and t.is_can and getattr(t, "kind", "") != "doip" and not old
+            and len(lines) <= 2 and silent >= 10):
+        # Audi A6 2004-2011: на UDS ответила одна коробка, остальные 87 адресов молчали.
+        how = ("disconnect(), потом connect(adapter='j2534', protocol='tp20')" if getattr(t, "kind", "") != "elm327"
+               else "ELM327 так не умеет, нужен Сканматик или другой J2534: connect(adapter='j2534', protocol='tp20')")
+        lines.append(f"Почти все молчат. VW/Skoda/Audi/Seat примерно 2004-2012 говорят по TP2.0 - {how} "
+                     "и снова read_dtcs('vag').")
     return "\n".join([head] + lines)
 
 
@@ -3534,7 +3569,7 @@ def can_listen(seconds: float = 5, ids: str = "", mark_after: float = 0, top: in
 # =============================== базы сигналов и опыт ===============================
 def _signal_cmds(make: str, model: str, year: int, query: str):
     from . import signaldb as sd
-    found = sd.find_repos(session.home, make, model)
+    found = sd.find_repos(session.home, make, model, int(year or 0))
     if not found:
         have = sorted({r.split("-")[0] for r in sd.repos(session.home)})
         raise ToolError(f"в базе сигналов нет '{make} {model}'. Марки в базе: " + ", ".join(have))
@@ -3571,7 +3606,12 @@ def signals_find(make: str, model: str = "", year: int = 0, query: str = "", lim
         more = f" +{len(c.signals) - 6}" if len(c.signals) > 6 else ""
         ext = " [расш. адрес - пока не читается]" if c.eax else ""
         lines.append(f"  {c.hdr}->{c.rax or '?'} {c.svc} {c.pid}: {names}{more}{ext}")
-    lines.append("Источник: OBDb (github.com/OBDb), лицензия CC BY-SA 4.0.")
+    sources = []
+    if any(not r.endswith(" EV-ABRP") for r in used):
+        sources.append("OBDb (github.com/OBDb), лицензия CC BY-SA 4.0")
+    if any(r.endswith(" EV-ABRP") for r in used):
+        sources.append("ev-obd-pids (github.com/iternio/ev-obd-pids), Apache-2.0")
+    lines.append("Источник: " + "; ".join(sources) + ".")
     return "\n".join(lines)
 
 
@@ -3584,7 +3624,8 @@ def signals_read(make: str, model: str = "", year: int = 0, query: str = "", lim
     Те же make / model / year / query, что в signals_find; limit - сколько запросов (до 60);
     rounds > 1 - несколько кругов и запись в CSV (до 30). Только чтение. Газик запоминает явные
     отказы из-за неподдерживаемого запроса. После отсутствия ответа запрос доступен в новом вызове.
-    Общий запрос с одинаковыми данными отправляется один раз за круг, ответы блоков учитываются раздельно."""
+    Общий запрос с одинаковыми данными отправляется один раз за круг, ответ берётся у блока из каталога,
+    без указанного блока - сначала у двигателя."""
     import csv
     import datetime as dt
     from . import experience
@@ -3594,7 +3635,7 @@ def signals_read(make: str, model: str = "", year: int = 0, query: str = "", lim
         raise ToolError("база сигналов читается по CAN; на K-line / TP2.0 - uds_read адресом блока")
     cmds, used = _signal_cmds(make, model, year, query)
     known = experience.support(session.home, session.vin)
-    cmds = [c for c in cmds if not c.eax and known.get(c.key, True)]
+    cmds = [c for c in cmds if not c.eax and (c.hdr.upper() == "7DF" or known.get(c.key, True))]
     cmds = cmds[:max(1, min(int(limit), 60))]
     if not cmds:
         return "Нечего читать: по запросу ничего нет (или блоки этой машины в прошлый раз на это не отвечали)."
@@ -3609,7 +3650,7 @@ def signals_read(make: str, model: str = "", year: int = 0, query: str = "", lim
         row: Dict[str, object] = {"время, с": round(time.monotonic() - started, 2)}
         functional: Dict[bytes, List[Tuple[int, bytes]]] = {}
         for c in cmds:
-            if support.get(c.key) is False:
+            if support.get(c.key) is False and c.hdr.upper() != "7DF":
                 continue
             tx = int(c.hdr, 16)
             rx = int(c.rax, 16) if c.rax else (tx + 8 if tx <= 0x7FF else None)
@@ -3636,10 +3677,11 @@ def signals_read(make: str, model: str = "", year: int = 0, query: str = "", lim
                 except (NoResponse, TransportError):
                     resp = None
             ok = resp is not None and resp.startswith(expected) and len(resp) > len(expected)
-            support[c.key] = ok
+            # Сбой в одном круге не отменяет ответ, полученный раньше.
+            support[c.key] = ok or support.get(c.key, False)
             if ok or (resp is not None and resp.startswith(rejection) and len(resp) >= 3
                       and resp[2] in (0x11, 0x12, 0x31)):
-                confirmed[c.key] = ok
+                confirmed[c.key] = support[c.key]
             if not ok:
                 continue
             for sid, val in sd.decode(c, resp).items():
@@ -3668,7 +3710,8 @@ def signals_read(make: str, model: str = "", year: int = 0, query: str = "", lim
     if good == 0:
         lines.append("Ни один блок не ответил: не та модель / год в базе, или блоки за шлюзом.")
     if session.vin:
-        lines.append("Что не поддержано - запомнено для этого VIN.")
+        lines.append("Ответы и явные отказы запомнены для этого VIN. Запросы, на которые блок промолчал, "
+                     "мост повторит.")
     session.write_journal({"t": time.time(), "kind": "signals_read", "repos": used, "ok": good,
                            "asked": len(support), "requests": sent})
     return "\n".join(lines)
@@ -3935,7 +3978,7 @@ def share(send: bool = False, consent: str = "") -> str:
                   for v in data["learned"].values())
     lines = [f"Согласие делиться: {'да' if sh.consent(session.home) else 'нет' if sh.consent(session.home) is False else 'не спрашивали'}.",
              f"В пакете: марок с выученным {len(data['learned'])} (записей {learned}), машин {len(data['cars'])}, "
-             f"событий сессий {sum(data['sessions']['events'].values())}. VIN - только первые 10 знаков, "
+             f"наблюдений о блоках {len(data['blocks'])}, событий сессий {sum(data['sessions']['events'].values())}. VIN - только первые 10 знаков, "
              "телефоны вычищены, сырых данных нет.",
              f"Куда: {sh.url(session.home) or 'адрес общей базы не настроен - пакет ляжет в logs/share/outbox'}."]
     if send:
@@ -4228,17 +4271,31 @@ def procedure_reident(brand: str, name: str, module: str = "") -> str:
 @_safe
 def block_catalog(system: str = "") -> str:
     """Каталог «какой блок на каких марках стоит» - копится из записанных функций и чтений service_find.
-    Видно, где один и тот же блок (Bosch/TRW...) и откуда функция подтянется. system - фильтр: epb, dpf..."""
+    Показывает наблюдения других мастерских и пути к присланным процедурам для проверки.
+    Работает без подключения к машине. system - фильтр: epb, dpf..."""
     from . import catalog
-    rows = catalog.summary(session.home, system.lower().strip())
-    if not rows:
+    kind = system.lower().strip()
+    rows = catalog.summary(session.home, kind)
+    received = catalog.shared_for_review(session.home, kind)
+    observations = catalog.received_observations(session.home, kind)
+    if not rows and not received and not observations:
+        if kind:
+            return f"Для вида {kind} в каталоге пока нет записей."
         return ("Каталог блоков пока пуст. Он наполняется сам: записал функцию (procedure_draft/"
                 "procedure_reident) или вызвал service_find на машине - блок попадает в каталог.")
-    lines = ["Каталог блоков (кто где стоит):"]
+    lines = ["Каталог блоков (кто где стоит):"] if rows else []
     for r in rows:
         who = " ".join(x for x in (r["supplier"], r["hw"] and "№ " + r["hw"], r["name"] and f"«{r['name']}»",
                                    r["kind"] and f"[{r['kind']}]") if x)
         lines.append(f"  {who or '(без номера)'}: " + ", ".join(f"{b} - {s}" for b, s in r["brands"]))
+    if observations:
+        lines.append("Наблюдения других мастерских:")
+        for obs in observations:
+            kind_label = f" [{obs.kind}]" if obs.kind else ""
+            lines.append(f"  {obs.brand} — {obs.supplier} № {obs.hw}{kind_label}")
+    if received:
+        lines.append("От других мастерских — на проверку:")
+        lines.extend(received)
     return "\n".join(lines)
 
 
@@ -4250,8 +4307,7 @@ def firmware(brand: str = "", module: str = "engine") -> str:
     Читает номер калибровки и её контрольную сумму (OBD режим 09: CALID и CVN - сумму блок
     считает сам по своей калибровке), версии и номера ПО, отметки прошивки и даты (UDS F180-F199:
     когда шили, каким сканером), и когда последний раз стирали ошибки этого блока.
-    CVN сравнивает с такими же машинами из базы мастерской: тот же CALID, а сумма другая - правили.
-    Заводского справочника CVN нет: первый раз мост только запоминает.
+    Сверяет CVN с эталонами того же блока и CALID в словаре марки и с наблюдениями мастерской.
     brand: словарь марки (пусто - по VIN). module: блок, по умолчанию мотор ('gearbox' - коробка).
     """
     from . import firmware as fw
@@ -4267,7 +4323,8 @@ def firmware(brand: str = "", module: str = "engine") -> str:
     folder = brand.strip().lower() or folder
     key = module.strip().lower()
     m: Optional[Module] = None
-    if folder and folder in available_brands(session.home):
+    known_brand = folder in available_brands(session.home)
+    if known_brand:
         table = session.table(folder)
         table.apply(t)
         try:
@@ -4287,10 +4344,16 @@ def firmware(brand: str = "", module: str = "engine") -> str:
     cvns: List[str] = []
     obd_rx = (0x7E8 <= m.rx <= 0x7EF) if t.is_can else m.key == "engine"
     if obd_rx:
-        def mine(rows):
-            return [p for cid, p in rows if not t.is_can or cid == m.rx]
-        calids = fw.parse_calids(mine(_obd(t, b"\x09\x04", 2.0)), t.is_can)
-        cvns = fw.parse_cvns(mine(_obd(t, b"\x09\x06", 4.0)), t.is_can)
+        id_rows = _obd(t, b"\x09\x04", 2.0)
+        sum_rows = _obd(t, b"\x09\x06", 4.0)
+        sources = {cid for cid, p in id_rows + sum_rows if p[:2] in (b"\x49\x04", b"\x49\x06")}
+        # На старом OBD адреса отличаются от CAN. Нельзя соединить CALID и CVN разных блоков.
+        if t.is_can or len(sources) == 1:
+            source = m.rx if t.is_can else next(iter(sources))
+            calids = fw.parse_calids([p for cid, p in id_rows if cid == source], t.is_can)
+            cvns = fw.parse_cvns([p for cid, p in sum_rows if cid == source], t.is_can)
+        elif sources:
+            lines.append("  На запросы калибровки ответили несколько блоков. Определить мотор по адресу не удалось.")
         lines.append("  Номер калибровки (CALID): " + (", ".join(calids) or "не отдаёт"))
         lines.append("  Контрольная сумма калибровки (CVN): " + (", ".join(cvns) or "не отдаёт"))
         per = {cid: d for cid, d in _pid_per_ecu(t, 0x31, 1.0)}
@@ -4323,14 +4386,19 @@ def firmware(brand: str = "", module: str = "engine") -> str:
             lines.append("  Версии и отметки прошивки (UDS F180-F199) блок не отдаёт.")
     # --- вывод
     verdict: List[str] = []
-    if calids and cvns and vin:
+    if known_brand:
+        path = session.home / "brands" / folder / "firmware.json"
+        verdict += fw.reference_notes(path, m.key, calids, cvns, values)
+    if calids and cvns and len(calids) != len(cvns):
+        verdict.append("Количество CALID и CVN различается. Сопоставить калибровки и суммы нельзя.")
+    elif calids and cvns and vin:
         before = fw.remember(session.home, make or folder or "?", m.key, "+".join(calids), "+".join(cvns), vin)
         verdict += fw.verdict(before, "+".join(cvns), vin)
     elif cvns and not calids:
         # без номера калибровки не с чем сравнивать: CVN разных калибровок и должны отличаться
         verdict.append(f"Блок не отдал номер калибровки (CALID) - контрольную сумму {'+'.join(cvns)} сравнить "
                        "с другими машинами нельзя (разные калибровки дают разные суммы). В базу не пишу.")
-    note = fw.reflash_note(values) or fw.factory_only(values)
+    note = fw.programming_note(values)
     if note:
         verdict.append(note)
     if not verdict:

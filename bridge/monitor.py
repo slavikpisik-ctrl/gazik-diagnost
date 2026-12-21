@@ -51,7 +51,47 @@ def summary(tool, result):
         for line in lines:
             if line.startswith("СЛЕДУЮЩИЙ ШАГ:"):
                 return VIN.sub("•••", line.split(":", 1)[1].strip())[:300]
+    if tool == "adapters":
+        return _adapters_summary(lines)[:420]
     return VIN.sub("•••", lines[0])[:240] if lines else ""
+
+
+def _adapters_summary(lines):
+    """В журнале должно остаться, что именно нашёл поиск, а не заголовок отчёта."""
+    titles = {"ELM327 (COM-порты)": "COM", "ELM327 по Bluetooth LE (без COM-порта)": "BLE",
+              "ELM327 в Windows (сейчас и раньше)": "ELM в Windows", "J2534": "J2534"}
+    found, section = {}, None
+    for line in lines:
+        if not line.startswith("  "):
+            section = titles.get(line.rstrip(":"))
+        elif section:
+            found.setdefault(section, []).append(line.strip())
+    parts = []
+    for section, rows in found.items():
+        if section == "J2534":
+            rows = [", ".join(row.split("'")[1] if row.startswith("'") else row for row in rows)]
+        parts.append(f"{section}: " + "; ".join(row[:80] for row in rows[:2]))
+    return " | ".join(parts)
+
+
+def _track_call(pending, row):
+    call = row.get("call")
+    if call and row.get("phase") == "start":
+        early = pending.get(call)
+        pending[call] = dict(row, detail=early["detail"], staged=True) if early else row
+    elif call and row.get("phase") == "end":
+        pending.pop(call, None)
+    elif call and row.get("phase") == "progress":
+        # Этап фоновой работы остаётся на карточке, пока её отдельные инструменты читают блоки.
+        # Поток работы может сообщить этап раньше, чем записан её запуск.
+        pending[call] = dict(pending.get(call, row), detail=row.get("detail", ""), staged=True)
+
+
+def _current_call(pending):
+    # При равном приоритете показываем последний вызов. Опрос состояния остаётся в ленте.
+    return max(reversed(pending.values()), default=None,
+               key=lambda row: (bool(row.get("changing")), bool(row.get("staged")),
+                                row.get("detail") not in ("status", "job_status")))
 
 
 class Activity:
@@ -63,17 +103,20 @@ class Activity:
         self.adapter = ""
         self.attached = False
         self.last_job = None
-        self.lock = threading.Lock()
+        self.pending = {}
+        self.lock = threading.RLock()
 
     def write(self, category, title, detail="", **fields):
         with self.lock:
             row = dict(t=time.time(), category=category, title=title, detail=detail,
                        source=self.source, journal=self.journal, adapter=self.adapter,
                        attached=self.attached, **fields)
+            _track_call(self.pending, row)
+            event = dict(row, current=_current_call(self.pending))
             try:
                 self.path.parent.mkdir(parents=True, exist_ok=True)
                 with self.path.open("a", encoding="utf-8") as f:
-                    f.write(json.dumps(row, ensure_ascii=False) + "\n")
+                    f.write(json.dumps(event, ensure_ascii=False) + "\n")
             except OSError:
                 pass  # Отказ журнала не прерывает диагностику.
 
@@ -94,13 +137,14 @@ class Activity:
     def background(self, job):
         if job is None:
             return
-        finished = job.finished.is_set()
-        state = (job.started, finished)
-        if state != self.last_job:
-            self.last_job = state
-            self.write("error" if job.error else "action", job.title,
-                       job.error or ("Фоновая работа завершена" if finished else "Запущено в фоне"),
-                       phase="end" if finished else "start", call=f"job-{job.started}")
+        with self.lock:
+            finished = job.finished.is_set()
+            state = (job.started, finished)
+            if state != self.last_job:
+                self.last_job = state
+                self.write("error" if job.error else "action", job.title,
+                           job.error or ("Фоновая работа завершена" if finished else "Запущено в фоне"),
+                           phase="end" if finished else "start", call=f"job-{job.started}")
 
     def progress(self, job, detail):
         self.write("action", job.title, detail, phase="progress", call=f"job-{job.started}")
@@ -209,22 +253,14 @@ def snapshot(home: Path, selected=""):
                 event = exchange(row)
                 if event:
                     frames.append(event)
-    pending = {}
-    progress = {}
-    for row in actions:
-        call = row.get("call")
-        if row.get("phase") == "start":
-            pending[call] = row
-        elif row.get("phase") == "end":
-            pending.pop(call, None)
-        elif row.get("phase") == "progress":
-            progress[call] = row.get("detail", "")
-    current = next(reversed(pending.values()), None)
-    # При полной проверке этап остаётся виден, пока отдельные инструменты читают блоки.
-    for call, row in reversed(pending.items()):
-        if call in progress:
-            current = dict(row, detail=progress[call])
-            break
+    if "current" in state:
+        current = state["current"]
+    else:
+        # Старые журналы содержат только начало и конец вызовов.
+        pending = {}
+        for row in actions:
+            _track_call(pending, row)
+        current = _current_call(pending)
     latest = max(state["t"], max((f["t"] for f in frames), default=0))
     events = sorted(actions[-35:] + frames[-45:], key=lambda r: r["t"], reverse=True)
     return dict(streams=choices, stream=path.stem, state=state, events=events,

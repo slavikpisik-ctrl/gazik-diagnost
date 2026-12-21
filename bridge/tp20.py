@@ -23,6 +23,7 @@ from collections import deque
 from typing import Callable, Deque, Dict, List, Optional, Tuple
 
 from . import dtc_text
+from .safety import Risk, classify
 from .transports.base import Transport, TransportError
 from .uds import dtc2_to_sae
 
@@ -32,6 +33,11 @@ SETUP_ID = 0x200
 TESTER_RX = 0x300           # где тестер просит блок отвечать
 PARAMS = b"\xA0\x0F\x8A\xFF\x32\xFF"
 KWP_SESSION = b"\x10\x89"
+CHANNEL_REPLY = b"\xA1" + PARAMS[1:]
+# Audi A6 3.0 TDI, 03.12.2026: после обрыва блок молчал на открытие канала 2-3 с, потом отвечал.
+REOPEN_PAUSES = (0.3, 1.0, 2.0)
+
+_pause = time.sleep
 
 
 class Tp20Error(TransportError):
@@ -69,8 +75,14 @@ class Tp20Link:
             if frame is None:
                 continue
             can_id, data = frame
+            if self.alive and can_id == self.rx and data[:1] == b"\xA3":
+                self._send(self.tx, CHANNEL_REPLY)      # блок проверяет канал: без ответа он его закроет
+                continue
             if match(can_id, data):
                 return data
+            if self.alive and can_id == self.rx and data[:1] == b"\xA8":
+                self.alive = False
+                raise Tp20Error("блок закрыл канал TP2.0")
             if self.alive and can_id == self.rx and data and data[0] >> 4 <= 0x3:
                 self._pending.append(data)      # данные блока, пришедшие раньше времени
 
@@ -93,6 +105,7 @@ class Tp20Link:
         self._send(self.tx, PARAMS)
         params = self._wait(lambda cid, d: cid == self.rx and d[:1] == b"\xA1", timeout)
         if params is None:
+            self._send(self.tx, b"\xA8")        # освободить канал у блока, иначе он держит его до своего таймаута
             raise Tp20Error(f"блок 0x{self.dest:02X} не принял параметры канала")
         self.block = params[1] if len(params) > 1 and params[1] else 15
         self.seq_tx = 0
@@ -104,7 +117,10 @@ class Tp20Link:
         if not self.alive:
             return False
         self._send(self.tx, b"\xA3")
-        ok = self._wait(lambda cid, d: cid == self.rx and d[:1] == b"\xA1", timeout) is not None
+        try:
+            ok = self._wait(lambda cid, d: cid == self.rx and d[:1] == b"\xA1", timeout) is not None
+        except Tp20Error:                       # вместо ответа блок закрыл канал
+            ok = False
         self.alive = ok
         if ok:
             self.last_io = time.monotonic()
@@ -197,6 +213,9 @@ class Tp20Transport(Transport):
     Адрес блока - логический адрес VAG (01 двигатель, 03 ABS, 17 приборка...).
     Каналы открываются по требованию; если канал умер между командами (люди
     думают дольше, чем блок ждёт), он открывается заново вместе с сессией 10 89.
+    Чтение переживает и обрыв посреди обмена: мост ждёт, открывает канал и повторяет
+    запрос. Команды, которые меняют машину, после обрыва не повторяются: блок мог их
+    уже выполнить.
     """
     kind = "tp20"
     supports_capture = False
@@ -209,9 +228,14 @@ class Tp20Transport(Transport):
         self.links: Dict[int, Tp20Link] = {}
         self._current: Optional[Tp20Link] = None
         self._lock = threading.RLock()
+        self._answered: set = set()           # эти блоки в текущем подключении уже отвечали
+        self._fresh = True                    # после переподключения блок может ещё держать старый канал
+        self.recovered = 0
 
     def open(self) -> None:
         self.raw.open()
+        self._answered.clear()
+        self._fresh = True
 
     def close(self) -> None:
         with self._lock:
@@ -263,6 +287,41 @@ class Tp20Transport(Transport):
             if self._current is None:
                 return None
             return self._current.recv_message(timeout)
+
+    def request(self, tx_id: int, rx_id: int, payload: bytes,
+                timeout: float = 1.0, pending_timeout: float = 8.0) -> bytes:
+        fresh, self._fresh = self._fresh, False
+        try:
+            resp = super().request(tx_id, rx_id, payload, timeout, pending_timeout)
+        except Tp20Error as exc:
+            if classify(payload)[0] is not Risk.READ:
+                raise
+            if tx_id in self._answered:
+                pauses = REOPEN_PAUSES
+            elif fresh and 0 < tx_id < 0x100:
+                pauses = REOPEN_PAUSES[1:2]
+            else:
+                raise                          # блока нет: перебор адресов не задерживаем
+            resp = self._read_again(exc, pauses, tx_id, rx_id, payload, timeout, pending_timeout)
+        self._answered.add(tx_id)
+        return resp
+
+    def _read_again(self, error: Tp20Error, pauses: Tuple[float, ...], tx_id: int, *args) -> bytes:
+        for pause in pauses:
+            _pause(pause)
+            with self._lock:
+                link = self.links.get(tx_id)
+                if link is not None:
+                    link.close()
+            try:
+                resp = super().request(tx_id, *args)
+            except Tp20Error as exc:
+                error = exc
+                continue
+            self.recovered += 1
+            return resp
+        self._answered.discard(tx_id)          # блок пропал: следующие запросы не ждут по полному кругу
+        raise error
 
     def request_functional(self, tx_id: int, payload: bytes,
                            timeout: float = 1.0) -> List[Tuple[int, bytes]]:

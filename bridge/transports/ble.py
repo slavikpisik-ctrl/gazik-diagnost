@@ -102,6 +102,17 @@ def looks_elm(dev: dict) -> bool:
     return any(h in name for h in NAME_HINTS) or bool(ELM_SERVICES & set(dev.get("uuids") or []))
 
 
+def strangers(found: List[dict], limit: int = 6) -> str:
+    """ELM327 не опознан по имени: показать, кто рядом, чтобы человек узнал свой адаптер."""
+    if not found:
+        return ("рядом ни одного устройства: адаптер в разъёме, зажигание включено, телефон от него отключён, "
+                "Bluetooth на ноутбуке включён?")
+    names = ", ".join((f"«{d['name']}»" if d["name"] else "без имени") + f" ble:{d['address']}" for d in found[:limit])
+    more = f" и ещё {len(found) - limit}" if len(found) > limit else ""
+    return (f"по имени ELM327 не узнал, рядом {len(found)} (ближние первыми): {names}{more}. Если адаптер среди них - "
+            "connect(adapter='ble', port='ble:<адрес>'); нет - отключи его от телефона и включи зажигание")
+
+
 async def _discover(seconds: float) -> List[dict]:
     scan = SCANNER or _bleak().BleakScanner.discover
     try:

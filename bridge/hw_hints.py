@@ -103,8 +103,9 @@ def _cached_usb_package(cache: Path, instance: str, build: int, arch: str) -> Op
     return None
 
 
-def hints_from(devices: List[dict], *, cache: Optional[Path] = None, build: int = 0, arch: str = "") -> List[str]:
-    """Что сказать человеку по списку устройств."""
+def hints_from(devices: List[dict], *, cache: Optional[Path] = None, build: int = 0, arch: str = "",
+               j2534_ready: bool = False) -> List[str]:
+    """Что сказать человеку по списку устройств. j2534_ready - драйвер J2534 уже стоит, советовать его не надо."""
     out: List[str] = []
     for d in devices:
         name = str(d.get("FriendlyName") or "устройство без имени")
@@ -114,6 +115,9 @@ def hints_from(devices: List[dict], *, cache: Optional[Path] = None, build: int 
             state = "виден Windows" if status.upper() == "OK" else "Windows сообщает об ошибке драйвера"
             out.append(f"ВАСЯ Диагност («{name}», {state}): нужен фирменный драйвер из установщика. "
                        "Отчёты программы читает vasya_report.")
+            continue
+        if j2534_ready and (_is_openport(inst) or _is_scanmatik_ndis(inst)
+                            or any(j[0] in name.lower() for j in J2534_NAMES)):
             continue
         if _is_openport(inst):
             state = "виден Windows" if status.upper() == "OK" else "Windows сообщает об ошибке драйвера"
@@ -158,11 +162,12 @@ def hints_from(devices: List[dict], *, cache: Optional[Path] = None, build: int 
     return out
 
 
-def _windows_hints(devices: List[dict], home: Optional[Path]) -> List[str]:
+def _windows_hints(devices: List[dict], home: Optional[Path], j2534_ready: bool = False) -> List[str]:
     if home is None:
-        return hints_from(devices)
+        return hints_from(devices, j2534_ready=j2534_ready)
     arch = (os.environ.get("PROCESSOR_ARCHITEW6432") or os.environ.get("PROCESSOR_ARCHITECTURE") or "").upper()
-    return hints_from(devices, cache=home / "logs" / "adapter_drivers", build=sys.getwindowsversion().build, arch=arch)
+    return hints_from(devices, cache=home / "logs" / "adapter_drivers", build=sys.getwindowsversion().build, arch=arch,
+                      j2534_ready=j2534_ready)
 
 
 def windows_hints(timeout: float = 8.0, *, home: Optional[Path] = None) -> List[str]:
@@ -175,7 +180,8 @@ def windows_hints(timeout: float = 8.0, *, home: Optional[Path] = None) -> List[
         return []
 
 
-def windows_inventory(home: Path, *, include_hints: bool, timeout: float = 10.0) -> Tuple[Optional[List[str]], List[str]]:
+def windows_inventory(home: Path, *, include_hints: bool, j2534_ready: bool = False,
+                      timeout: float = 10.0) -> Tuple[Optional[List[str]], List[str]]:
     """Один снимок устройств для списка USB и подсказок об адаптерах."""
     if sys.platform != "win32":
         return None, []
@@ -184,7 +190,7 @@ def windows_inventory(home: Path, *, include_hints: bool, timeout: float = 10.0)
     except (OSError, subprocess.SubprocessError):
         return None, []
     usb = [device for device in devices if str(device.get("InstanceId", "")).upper().startswith("USB\\VID_")]
-    return usb_lines(usb), _windows_hints(devices, home) if include_hints else []
+    return usb_lines(usb), _windows_hints(devices, home, j2534_ready) if include_hints else []
 
 
 # Все USB-устройства с кодом производителя: видно, дошёл ли адаптер до Windows вообще
@@ -256,18 +262,30 @@ def usb_lines(devices: List[dict], everything: bool = False) -> List[str]:
     return out
 
 
-# Был ли Сканматик в этой Windows вообще и стоит ли его USB-драйвер (только чтение)
-PS_TRACE = (_UTF8 + "$d = Get-PnpDevice | Where-Object { $_.FriendlyName -match 'scanmatik|sm2|sm 2|sm3|j2534' "
-            "-or $_.Manufacturer -match 'scanmatik' } | Select-Object FriendlyName,Status,Class,InstanceId,Present; "
+# Какие адаптеры эта Windows знает вообще, в том числе отключённые сейчас, и стоит ли драйвер Сканматика
+ELM_NAME = re.compile(r"obd|elm ?327|vgate|icar|v-?link|veepeak|scanx|rokodil|rocodil|konnwei|viecar|carista", re.I)
+_MAC = re.compile(r"(?:DEV_|&0&|_)([0-9A-F]{12})(?:[\\_&]|$)")
+PS_TRACE = (_UTF8 + "$all = Get-PnpDevice | Select-Object FriendlyName,Status,Class,InstanceId,Present,Manufacturer; "
+            "$d = $all | Where-Object { $_.FriendlyName -match 'scanmatik|sm2|sm 2|sm3|j2534' "
+            "-or $_.Manufacturer -match 'scanmatik' }; "
+            "$e = $all | Where-Object { $_.FriendlyName -match "
+            "'obd|elm ?327|vgate|icar|v-?link|veepeak|scanx|rokodil|rocodil|konnwei|viecar|carista' "
+            "-or $_.InstanceId -match '^(USB|FTDIBUS).*VID_(1A86|0403|067B|10C4)' "
+            "-or $_.InstanceId -like 'BTHENUM\\{00001101*' }; "
             "$p = (pnputil /enum-drivers | Out-String); "
-            "@{dev=@($d); drv=$p} | ConvertTo-Json -Compress -Depth 3")
+            "@{dev=@($d); elm=@($e); drv=$p} | ConvertTo-Json -Compress -Depth 3")
 
 
-def trace_lines(raw: str) -> List[str]:
+def _trace_data(raw: str) -> dict:
     try:
         data = json.loads((raw or "").strip() or "{}")
     except ValueError:
-        return []
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def trace_lines(raw: str) -> List[str]:
+    data = _trace_data(raw)
     out: List[str] = []
     for d in data.get("dev") or []:
         if not isinstance(d, dict):
@@ -282,13 +300,66 @@ def trace_lines(raw: str) -> List[str]:
     return out
 
 
-def scanmatik_trace(timeout: float = 15.0) -> Optional[List[str]]:
+def elm_lines(raw: str) -> List[str]:
+    """Следы ELM327 в Windows: переходники USB-COM и Bluetooth-адаптеры, подключённые сейчас и раньше."""
+    devices = [d for d in _trace_data(raw).get("elm") or [] if isinstance(d, dict)]
+    com_by_mac = {}
+    for d in devices:
+        inst = str(d.get("InstanceId") or "").upper()
+        port = re.search(r"\((COM\d+)\)", str(d.get("FriendlyName") or ""))
+        mac = _MAC.search(inst)
+        if inst.startswith("BTHENUM\\{00001101") and port and mac and mac.group(1) != "0" * 12:
+            com_by_mac[mac.group(1)] = port.group(1)
+    out: List[str] = []
+    seen = set()
+    for d in devices:
+        inst = str(d.get("InstanceId") or "").upper()
+        name = str(d.get("FriendlyName") or "без имени")
+        if inst.startswith("BTHENUM\\{") or _is_vasya(name, inst) or _is_openport(inst):
+            continue
+        usb = USB_ID.match(inst)
+        bluetooth = inst.startswith(("BTHENUM\\", "BTHLE\\", "BTHLEDEVICE\\"))
+        if not usb and not (bluetooth and ELM_NAME.search(name)):
+            continue
+        mac = _MAC.search(inst) if bluetooth else None
+        key = mac.group(1) if mac else (name, usb.groups() if usb else inst)
+        if key in seen:
+            continue
+        seen.add(key)
+        present = bool(d.get("Present"))
+        if usb:
+            chip = CHIPS.get(usb.group(1))
+            what = f"USB-переходник «{name}»" + (f", чип {chip[0]}" if chip else "")
+            if not present:
+                state = "был раньше, сейчас не воткнут"
+            elif str(d.get("Status") or "").upper() == "OK":
+                state = "воткнут, драйвер работает"
+            else:
+                state = "воткнут, драйвера нет или он с ошибкой" + (f": нужен {chip[1]}" if chip else "")
+        elif inst.startswith("BTHENUM\\"):
+            what = f"Bluetooth «{name}»"
+            com = com_by_mac.get(key)
+            state = (f"сопряжён, порт {com}: connect(adapter='elm327', port='{com}')" if com else
+                     "сопряжён, но COM-порта нет: «Дополнительные параметры Bluetooth» - «COM-порты» - "
+                     "добавить исходящий")
+            if not present:
+                state += "; сейчас не на связи"
+        else:
+            what = f"Bluetooth LE «{name}»"
+            state = "COM-порт не нужен: connect(adapter='ble')" + ("" if present else "; сейчас не на связи")
+        out.append(f"{what} - {state}")
+    return out
+
+
+def adapter_trace(timeout: float = 15.0) -> Optional[Tuple[List[str], List[str]]]:
+    """(следы Сканматика, следы ELM327). None - не Windows или PowerShell не ответил."""
     if sys.platform != "win32":
         return None
     try:
-        return trace_lines(_run_ps(PS_TRACE, timeout))
+        raw = _run_ps(PS_TRACE, timeout)
     except (OSError, subprocess.SubprocessError):
         return None
+    return (trace_lines(raw), elm_lines(raw)) if raw.strip() else None
 
 
 def windows_usb(timeout: float = 10.0, everything: bool = False) -> Optional[List[str]]:

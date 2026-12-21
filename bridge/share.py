@@ -2,6 +2,7 @@
 
 Только с согласия человека (logs/share/consent.json; установщик спрашивает один раз, потом -
 инструмент share). Что уходит: то, чему мост научился, без данных клиента:
+  - наблюдения каталога: марка, известный поставщик, номер железа, вид функции;
   - выученные параметры и процедуры (brands/*/learned), общие выводы по маркам;
   - по машинам: марка, первые 10 знаков VIN (производитель, модель, мотор, год - БЕЗ серийного
     номера), чем подключались, на какие запросы базы сигналов блоки отвечали, выводы диагноста;
@@ -19,9 +20,10 @@ import re
 import time
 import urllib.request
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from typing import Dict, List, Optional
 
-from . import __version__
+from . import __version__, catalog
 
 VIN_RE = re.compile(r"\b[A-HJ-NPR-Z0-9]{17}\b")
 PHONE_RE = re.compile(r"(?<![\w/])(?:\+7|8)[\s\-(]*\d{3}[\s\-)]*\d{3}[\s\-]*\d{2}[\s\-]*\d{2}(?!\d)")
@@ -33,10 +35,10 @@ def folder(home: Path) -> Path:
 
 def consent(home: Path) -> Optional[bool]:
     p = folder(home) / "consent.json"
-    if not p.is_file():
-        return None
     try:
-        return bool(json.loads(p.read_text(encoding="utf-8")).get("enabled"))
+        record = json.loads(p.read_text(encoding="utf-8"))
+        enabled = record.get("enabled") if isinstance(record, dict) else None
+        return enabled if isinstance(enabled, bool) else None
     except (OSError, ValueError):
         return None
 
@@ -44,8 +46,15 @@ def consent(home: Path) -> Optional[bool]:
 def set_consent(home: Path, enabled: bool) -> None:
     p = folder(home) / "consent.json"
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(json.dumps({"enabled": bool(enabled), "t": time.strftime("%Y-%m-%d %H:%M")}) + "\n",
-                 encoding="utf-8")
+    tmp = NamedTemporaryFile(dir=p.parent, mode="w", encoding="utf-8", delete=False)
+    pending = Path(tmp.name)
+    try:
+        with tmp:
+            json.dump({"enabled": enabled, "t": time.strftime("%Y-%m-%d %H:%M")}, tmp)
+            tmp.write("\n")
+        pending.replace(p)
+    finally:
+        pending.unlink(missing_ok=True)
 
 
 def scrub(text: str) -> str:
@@ -119,7 +128,7 @@ def bundle(home: Path) -> Dict:
         except ValueError:
             pass
     return {"program": "gazik-diagnost", "version": __version__, "made": time.strftime("%Y-%m-%d %H:%M"),
-            "learned": _learned(home), "cars": _cars(home), "sessions": _sessions(home, since)}
+            "blocks": catalog.export_observations(home), "learned": _learned(home), "cars": _cars(home), "sessions": _sessions(home, since)}
 
 
 def url(home: Path) -> str:
@@ -139,21 +148,30 @@ def send(home: Path, data: Dict, timeout: float = 15.0) -> str:
     """Отправить пакет (если есть адрес) или положить в outbox. Возвращает, что случилось."""
     body = json.dumps(data, ensure_ascii=False).encode("utf-8")
     target = url(home)
-    out = folder(home) / "outbox"
-    out.mkdir(parents=True, exist_ok=True)
-    name = f"{time.strftime('%Y%m%d_%H%M%S')}_share.json"
+    stopped = "отправка отменена: нет действующего согласия"
+    if not consent(home):
+        return stopped
+    outcome = "адрес общей базы не настроен"
     if target.startswith("https://"):
         try:
             req = urllib.request.Request(target, data=body, method="POST",
                                          headers={"Content-Type": "application/json; charset=utf-8",
                                                   "User-Agent": f"gazik-diagnost/{__version__}"})
             with urllib.request.urlopen(req, timeout=timeout) as resp:
-                ok = 200 <= resp.status < 300
-        except Exception as exc:                       # нет сети - отправим в следующий раз
-            (out / name).write_bytes(body)
-            return f"не отправилось ({exc.__class__.__name__}), пакет ждёт в {out}"
-        if ok:
-            (folder(home) / "last_sent.json").write_text(json.dumps({"t": time.time()}), encoding="utf-8")
-            return f"отправлено ({len(body) // 1024 + 1} КБ)"
-    (out / name).write_bytes(body)
-    return f"адрес общей базы не настроен - пакет сохранён: {out / name}"
+                status = resp.status
+        except Exception as exc:
+            outcome = f"не отправилось ({exc.__class__.__name__})"
+        else:
+            if 200 <= status < 300:
+                (folder(home) / "last_sent.json").write_text(json.dumps({"t": time.time()}), encoding="utf-8")
+                return f"отправлено ({len(body) // 1024 + 1} КБ)"
+            outcome = f"не отправилось (HTTP {status})"
+
+    # Пока шёл запрос, мастер мог отключить обмен. Повторную отправку не готовим.
+    if not consent(home):
+        return stopped
+    out = folder(home) / "outbox"
+    out.mkdir(parents=True, exist_ok=True)
+    path = out / f"{time.strftime('%Y%m%d_%H%M%S')}_share.json"
+    path.write_bytes(body)
+    return f"{outcome} - пакет сохранён: {path}"
