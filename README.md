@@ -6,7 +6,7 @@
 
 **An AI car diagnostician: a bridge between an AI model and a real car through an OBD diagnostic adapter.**
 
-[Download 1.37.0 for Windows](https://github.com/slavikpisik-ctrl/gazik-diagnost/archive/refs/heads/release/1.37.0.zip) · [Русский](README_RU.md) · [Changelog (RU)](CHANGELOG_RU.md) · [Guide for AI models](AGENTS.md) · [Roadmap (RU)](ROADMAP.md)
+[Download for Windows](https://github.com/slavikpisik-ctrl/gazik-diagnost/archive/refs/heads/main.zip) · [Русский](README_RU.md) · [Changelog (RU)](CHANGELOG_RU.md) · [Guide for AI models](AGENTS.md) · [Roadmap (RU)](ROADMAP.md)
 
 Gazik Diagnost gives an AI (Claude, a local model in LM Studio, or any other MCP-capable model) hands and
 eyes inside the car. It connects through the adapter, reads fault codes from every module and live data,
@@ -46,7 +46,7 @@ The user interface and the AI's answers are in Russian.
   brake, DPF regeneration, throttle learning, injector codes, adaptation / service reset) and sets the
   conditions; long ones run in the background; the result is checked against the scanner's; before
   writing a parameter the old value is saved (undo).
-- **Signal databases:** the open OBDb database (400+ models, 170k parameters: odometer, tyres, gearbox,
+- **Signal databases:** 700+ profiles from the open OBDb database (odometer, tyres, gearbox,
   battery, climate...), so the bridge knows what to ask each module of a given model; opendbc for bus frames.
 - **Smart next step:** after each analysis and test the bridge re-scores the causes and says what to do
   next: the cheapest test that best separates the leading causes, plus a hands-on repair plan ordered

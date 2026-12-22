@@ -88,3 +88,14 @@ def test_discover_when_no_host(gw):
         assert t.vin == SIM_VIN and t.host == "127.0.0.1"
     finally:
         t.close()
+
+
+def test_doip_auto_does_not_connect_when_multiple_hosts_reply():
+    cars = [{"ip": "192.0.2.1", "addr": 0x1010}, {"ip": "192.0.2.2", "addr": 0x1010}]
+
+    def connect(*_):
+        pytest.fail("TCP connection started without a selected vehicle")
+
+    t = doip.DoipTransport(discover_fn=lambda: cars, connect_fn=connect)
+    with pytest.raises(TransportError, match=r"192\.0\.2\.1, 192\.0\.2\.2"):
+        t.open()

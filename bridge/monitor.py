@@ -30,6 +30,7 @@ TITLES = {
     "param_hunt": "Сопоставление параметров", "case_note": "Запись вывода по машине",
     "garage": "История мастерской", "car_info": "Сведения об автомобиле",
     "snapshot_list": "Поиск в архиве", "snapshot_review": "Просмотр замеров",
+    "vasya_report": "Разбор отчёта ВАСИ Диагност",
     "signals_find": "Поиск сигналов", "journal_tail": "Просмотр журнала", "share": "Обмен опытом",
     "block_catalog": "Каталог блоков", "service_find": "Подбор сервисной функции",
     "can_listen": "Прослушивание шины", "capture_start": "Начало записи шины",
@@ -50,21 +51,47 @@ def summary(tool, result):
         for line in lines:
             if line.startswith("СЛЕДУЮЩИЙ ШАГ:"):
                 return VIN.sub("•••", line.split(":", 1)[1].strip())[:300]
+    if tool == "adapters":
+        return _adapters_summary(lines)[:420]
     return VIN.sub("•••", lines[0])[:240] if lines else ""
+
+
+def _adapters_summary(lines):
+    """В журнале должно остаться, что именно нашёл поиск, а не заголовок отчёта."""
+    titles = {"ELM327 (COM-порты)": "COM", "ELM327 по Bluetooth LE (без COM-порта)": "BLE",
+              "ELM327 в Windows (сейчас и раньше)": "ELM в Windows", "J2534": "J2534"}
+    found, section = {}, None
+    for line in lines:
+        if not line.startswith("  "):
+            section = titles.get(line.rstrip(":"))
+        elif section:
+            found.setdefault(section, []).append(line.strip())
+    parts = []
+    for section, rows in found.items():
+        if section == "J2534":
+            rows = [", ".join(row.split("'")[1] if row.startswith("'") else row for row in rows)]
+        parts.append(f"{section}: " + "; ".join(row[:80] for row in rows[:2]))
+    return " | ".join(parts)
 
 
 def _track_call(pending, row):
     call = row.get("call")
     if call and row.get("phase") == "start":
-        pending[call] = row
+        early = pending.get(call)
+        pending[call] = dict(row, detail=early["detail"], staged=True) if early else row
     elif call and row.get("phase") == "end":
         pending.pop(call, None)
+    elif call and row.get("phase") == "progress":
+        # Этап фоновой работы остаётся на карточке, пока её отдельные инструменты читают блоки.
+        # Поток работы может сообщить этап раньше, чем записан её запуск.
+        pending[call] = dict(pending.get(call, row), detail=row.get("detail", ""), staged=True)
 
 
 def _current_call(pending):
     # При равном приоритете показываем последний вызов. Опрос состояния остаётся в ленте.
     return max(reversed(pending.values()), default=None,
-               key=lambda row: (bool(row.get("changing")), row.get("detail") not in ("status", "job_status")))
+               key=lambda row: (bool(row.get("changing")), bool(row.get("staged")),
+                                row.get("detail") not in ("status", "job_status")))
 
 
 class Activity:
@@ -94,15 +121,18 @@ class Activity:
                 pass  # Отказ журнала не прерывает диагностику.
 
     def start(self, name):
+        started = time.perf_counter()
         call = uuid4().hex
         self.write("action", TITLES.get(name, name), name, phase="start", call=call,
                    changing=name in CAR_CHANGING)
-        return call
+        return call, started
 
-    def end(self, name, call, result):
+    def end(self, name, operation, result):
+        call, started = operation
+        duration_ms = round((time.perf_counter() - started) * 1000)
         failed = result.startswith(("ОШИБКА", "НЕТ ОТВЕТА", "ЗАНЯТО", "ОТКАЗ"))
         self.write("error" if failed else "action", TITLES.get(name, name), summary(name, result),
-                   phase="end", call=call, changing=name in CAR_CHANGING)
+                   phase="end", call=call, changing=name in CAR_CHANGING, duration_ms=duration_ms)
 
     def background(self, job):
         if job is None:
@@ -115,6 +145,9 @@ class Activity:
                 self.write("error" if job.error else "action", job.title,
                            job.error or ("Фоновая работа завершена" if finished else "Запущено в фоне"),
                            phase="end" if finished else "start", call=f"job-{job.started}")
+
+    def progress(self, job, detail):
+        self.write("action", job.title, detail, phase="progress", call=f"job-{job.started}")
 
 
 def tail(path, size=65536):
@@ -179,7 +212,16 @@ def exchange(row):
                         value = f"{label} {number:g} {unit}".strip()
                 descriptions.append(f"{addr} · {value}")
     detail = row.get("error") or ", ".join(descriptions) or "Нет ответа"
+    def hex_text(value):
+        return " ".join(value[i:i+2] for i in range(0, min(len(value), 96), 2)) + (" …" if len(value) > 96 else "")
+
+    # Скрываем идентификаторы машины и данные записи/доступа в обзорном окне.
+    show_body = header[0] in (1, 2, 3, 4, 6, 7, 10, 0x19, 0x21, 0x22, 0x3E) and not req.upper().startswith("22F1")
+    wire = [f"TX {row.get('tx', '')}  {hex_text(req) if show_body else hex_text(req[:2]) + ' …'}"]
+    for addr, payload in (a for a in answers if len(a) == 2):
+        wire.append(f"RX {addr}  {hex_text(payload) if show_body else '…'}")
     return dict(t=row["t"], category="bus", title=title, detail=str(detail)[:240],
+                wire="\n".join(wire),
                 tx=str(row.get("tx", "")), error=bool(row.get("error") or not descriptions or refused))
 
 

@@ -1,7 +1,7 @@
 """Скорость опроса (1.20): несколько DID одним запросом 22, OBD по 6 PID, время круга."""
 import pytest
 
-from bridge import fastpoll
+from bridge import fastpoll, obd2
 from bridge import server as srv
 from bridge.session import Session
 
@@ -63,3 +63,42 @@ def test_round_text():
     assert fastpoll.round_text([]) == ""
     assert "медленно" in fastpoll.round_text([0.9, 1.1])
     assert "медленно" not in fastpoll.round_text([0.2, 0.3], 4)
+
+
+def test_obd_partial_batch_keeps_received_pids(s, monkeypatch):
+    s.connect("sim")
+    reader = s._EngineReader(s.session.transport)
+    pids = [0x05, 0x06, 0x07, 0x0B, 0x0C, 0x0D, 0x0F, 0x11]
+    values = {pid: b"\x31" * obd2.pid_len(pid) for pid in pids}
+    calls = []
+
+    def reply(request):
+        calls.append(request)
+        received = request[1:-1] if request[1:] == bytes(pids[6:]) else request[1:]
+        return b"\x41" + b"".join(bytes([pid]) + values[pid] for pid in received)
+
+    monkeypatch.setattr(reader, "_one", reply)
+    assert reader.read(pids) == values
+    assert calls == [bytes([1] + pids[:6]), bytes([1] + pids[6:]), bytes([1, pids[-1]])]
+
+
+def test_obd_live_reuses_pid_bitmap_but_reads_fresh_values(s, monkeypatch):
+    s.connect("sim", "leak", auto_check="no")
+    transport = s.session.transport
+    polls = []
+    original = transport.request_functional
+
+    def functional(addr, request, timeout=1.0):
+        polls.append(request)
+        return original(addr, request, timeout)
+
+    monkeypatch.setattr(transport, "request_functional", functional)
+    baseline = s.obd_live("0C,05")
+    assert b"\x01\x00" in polls and s.session.obd_pid_map is not None
+    polls.clear()
+    transport.car.ecu("engine").obd_pids[0x0C] = (1200 * 4).to_bytes(2, "big")
+    fresh = s.obd_live("0C,05")
+    assert fresh != baseline and "1200" in fresh
+    assert b"\x01\x00" not in polls
+    s.session.detach()
+    assert s.session.obd_pid_map is None

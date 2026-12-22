@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -26,15 +27,19 @@ BRAND_MAKES = {
     "hyundai-kia": ["Hyundai", "Kia", "Genesis"], "vag": ["Volkswagen", "Audi", "Skoda", "Seat", "Cupra"],
     "bmw": ["BMW", "MINI"], "mercedes": ["Mercedes-Benz"], "toyota": ["Toyota", "Lexus"],
     "renault": ["Renault", "Dacia"], "lada": ["Lada"], "ford": ["Ford"], "mazda": ["Mazda"],
-    "nissan": ["Nissan", "Infiniti"], "honda": ["Honda", "Acura"], "psa": ["Peugeot", "Citroen", "DS", "Opel"],
-    "gm": ["Chevrolet", "GMC", "Cadillac", "Buick", "Opel"], "chrysler": ["Chrysler", "Jeep", "Dodge", "Ram"],
+    "nissan": ["Nissan", "Infiniti"], "honda": ["Honda", "Acura"],
+    "psa": ["Peugeot", "Citroen", "DS", "Opel", "VauxhallOpel"],
+    "gm": ["Chevrolet", "GMC", "Cadillac", "Buick", "Opel", "VauxhallOpel"],
+    "opel": ["Opel", "VauxhallOpel"], "vauxhall": ["Vauxhall", "VauxhallOpel"],
+    "chrysler": ["Chrysler", "Jeep", "Dodge", "Ram"],
     "subaru": ["Subaru"], "mitsubishi": ["Mitsubishi"],
     "china": ["Chery", "Haval", "Geely", "Changan", "Deepal", "BYD", "Great-Wall", "Li-Auto", "Exeed", "Omoda",
-              "MG", "Aiways"],
+              "MG", "GAC", "Aiways"],
     "changan": ["Changan", "Deepal"],
 }
 
 
+@lru_cache(maxsize=16384)
 def _norm(text: str) -> str:
     return re.sub(r"[^0-9a-zа-я]", "", text.lower().replace("ё", "е"))
 
@@ -54,38 +59,88 @@ def _signal_dirs(home: Path) -> List[Path]:
 
 def repos(home: Path) -> List[str]:
     names = set()
-    for d in _signal_dirs(home):
-        names |= {p.stem for p in d.glob("*.json")}
+    for folder in _signal_dirs(home):
+        try:
+            with os.scandir(folder) as entries:
+                names |= {entry.name[:-5] for entry in entries
+                          if entry.name.lower().endswith(".json") and entry.is_file()}
+        except (FileNotFoundError, NotADirectoryError):
+            continue
     return sorted(names)
 
 
-def find_repos(home: Path, make: str, model: str = "") -> List[str]:
-    """Репозитории OBDb под машину: сначала модель, потом общий для марки."""
-    all_repos = repos(home)
+_EV_SUFFIX = " EV-ABRP"
+_YEAR_RE = re.compile(r"\b(?:19|20)\d\d\b")
+
+
+def repo_title(repo: str) -> str:
+    """Название профиля без служебного хвоста ev-obd-pids: его и показываем человеку."""
+    return repo[:-len(_EV_SUFFIX)] if repo.endswith(_EV_SUFFIX) else repo
+
+
+@lru_cache(maxsize=16384)
+def _repo_key(repo: str) -> str:
+    title = repo_title(repo)
+    return _norm(_YEAR_RE.sub("", title) if title != repo else title)
+
+
+def _by_year(models: List[str], year: int) -> List[str]:
+    """У ev-obd-pids бывает по файлу на поколение (I-Pace 2019 / 2021): оставить одно, ближайшее к году машины."""
+    dated = [(int(m.group()), repo) for repo in models if repo.endswith(_EV_SUFFIX)
+             for m in [_YEAR_RE.search(repo)] if m]
+    if len(dated) < 2:
+        return models
+    past = [item for item in dated if year and item[0] <= year]
+    keep = max(past)[1] if past else (min(dated)[1] if year else max(dated)[1])
+    drop = {repo for _, repo in dated if repo != keep}
+    return [repo for repo in models if repo not in drop]
+
+
+def find_repos(home: Path, make: str, model: str = "", year: int = 0) -> List[str]:
+    """Точная модель и общий профиль её марки. Похожие модели подсказываем отдельно."""
+    all_repos = [(repo, _repo_key(repo)) for repo in repos(home)]
     makes = BRAND_MAKES.get(make.strip().lower(), [make.strip()])
-    out: List[str] = []
     nm = _norm(model)
+    exact: Dict[str, List[str]] = {}
+    general: Dict[str, List[str]] = {}
+    similar: Dict[str, List[str]] = {}
     for mk in makes:
         nmk = _norm(mk)
+        general[nmk] = [repo for repo, key in all_repos if key == nmk]
         if nm:
-            exact = [r for r in all_repos if _norm(r) == nmk + nm]
-            fuzzy = [r for r in all_repos if _norm(r).startswith(nmk) and nm in _norm(r)[len(nmk):] and r not in exact]
-            out += exact + fuzzy
-        out += [r for r in all_repos if _norm(r) == nmk and r not in out]
-    return out
+            same_model = [repo for repo, key in all_repos if key == nmk + nm]
+            if same_model:
+                exact[nmk] = _by_year(same_model, year)
+            for repo, key in all_repos:
+                if key.startswith(nmk) and nm in key[len(nmk):]:
+                    similar.setdefault(key, []).append(repo)
+    if len(exact) == 1:
+        mark, models = next(iter(exact.items()))
+        return models + general[mark]
+    if exact or similar:
+        choices = [repo for models in (exact or similar).values() for repo in models]
+        titles = list(dict.fromkeys(repo_title(repo) for repo in choices))
+        raise ValueError("Уточни марку и модель. Подходящие названия в OBDb — " + ", ".join(titles[:10]))
+    concrete = general.get(_norm(make), [])
+    if concrete or nm:
+        return concrete
+    return [repo for models in general.values() for repo in models]
 
 
 @lru_cache(maxsize=64)
-def _load(path: str) -> Dict[str, dict]:
-    return json.loads(Path(path).read_text(encoding="utf-8"))
+def _load(path: Path, mtime_ns: int, size: int, inode: int) -> Dict[str, dict]:
+    return json.loads(path.read_text(encoding="utf-8"))
 
 
 def load(home: Path, repo: str) -> Dict[str, dict]:
-    for d in _signal_dirs(home):
-        path = d / f"{repo}.json"
-        if path.is_file():
-            return _load(str(path))
-    return _load(str(obdb_dir(home) / f"{repo}.json"))
+    for folder in (obdb_dir(home), evpids_dir(home)):
+        path = folder / f"{repo}.json"
+        try:
+            stat = path.stat()
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        return _load(path, stat.st_mtime_ns, stat.st_size, stat.st_ino)
+    raise FileNotFoundError(repo)
 
 
 # --- формулы ev-obd-pids («как в Torque»): A..ZZZ - байты ответа, {A:3} - бит, Signed(A), Int16(A,B)...
@@ -251,15 +306,24 @@ def commands(home: Path, repo: str, year: int = 0) -> List[Command]:
     return out
 
 
+SEARCH_TERMS = {
+    "наддув": "boost", "наддува": "boost", "пропуски": "misfire", "пропусков": "misfire",
+    "скорость": "speed", "колеса": "wheel", "колес": "wheel", "колесо": "wheel",
+    "температура": "temperature", "масло": "oil", "масла": "oil",
+    "давление": "pressure", "рампа": "rail", "рампе": "rail", "рампы": "rail",
+}
+
+
 def search(cmds: Iterable[Command], query: str) -> List[Command]:
     words = [_norm(w) for w in query.split() if _norm(w)]
     if not words:
         return list(cmds)
+    aliases = [(word, SEARCH_TERMS.get(word)) for word in words]
     out = []
     for c in cmds:
         text = " ".join(_norm(s.get("name", "") + " " + s.get("id", "") + " " + s.get("path", ""))
                         for s in c.signals) + " " + _norm(c.key)
-        if all(w in text for w in words):
+        if all(word in text or (alias and alias in text) for word, alias in aliases):
             out.append(c)
     return out
 
@@ -411,24 +475,32 @@ def dbc_for(home: Path, brand: str) -> List[Path]:
 
 
 def dbc_decode(paths: List[Path], frames: List[Tuple[float, int, bytes]], limit: int = 25) -> List[str]:
-    """Последний кадр каждого ID, который есть в DBC, -> расшифровка."""
+    """Выбирает DBC по совпадениям ID и длины кадра, расшифровывает общие определения."""
     last: Dict[int, bytes] = {}
     for _, cid, data in frames:
         last[cid] = data
-    lines: List[str] = []
+    candidates = []
     for path in paths:
         msgs = parse_dbc(str(path))
-        hits = [cid for cid in sorted(last) if cid in msgs]
-        if not hits:
-            continue
-        lines.append(f"По базе {path.stem}: опознано {len(hits)} ID из {len(last)}")
-        for cid in hits[:limit]:
-            m = msgs[cid]
-            vals = []
-            for s in m.signals[:8]:
-                v = s.value(last[cid])
-                if v is not None:
-                    vals.append(f"{s.name}={v:g}{(' ' + s.unit) if s.unit else ''}")
-            lines.append(f"  {cid:03X} {m.name}: " + ", ".join(vals))
-        break                                          # первая подошедшая база
+        hits = {cid: msgs[cid] for cid, data in last.items() if cid in msgs and len(data) == msgs[cid].size}
+        if hits:
+            candidates.append((path, hits))
+    if not candidates:
+        return []
+    best = max(len(hits) for _, hits in candidates)
+    winners = [(path, hits) for path, hits in candidates if len(hits) == best]
+    path, shared = winners[0]
+    if len(winners) == 1:
+        lines = [f"По базе {path.stem}: опознано {len(shared)} ID из {len(last)}"]
+    else:
+        names = ", ".join(file.stem for file, _ in winners[:6])
+        lines = [f"По ID и длине совпали несколько баз DBC — {names}. Укажи префикс нужной DBC в brand."]
+        shared = {cid: msg for cid, msg in shared.items() if all(other.get(cid) == msg for _, other in winners[1:])}
+    for cid, msg in sorted(shared.items())[:limit]:
+        vals = []
+        for signal in msg.signals[:8]:
+            value = signal.value(last[cid])
+            if value is not None:
+                vals.append(f"{signal.name}={value:g}{(' ' + signal.unit) if signal.unit else ''}")
+        lines.append(f"  {cid:03X} {msg.name}: " + ", ".join(vals))
     return lines

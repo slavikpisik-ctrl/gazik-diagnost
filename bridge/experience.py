@@ -62,9 +62,10 @@ def known_text(prev: Dict) -> str:
     bits = [f"Знакомая машина: была {prev['visits']} раз(а), последний - {when}"]
     if prev.get("adapter"):
         bits.append(f"связь тогда: {prev['adapter']}")
-    if prev.get("support"):
-        ok = sum(1 for v in prev["support"].values() if v)
-        bits.append(f"база сигналов: блоки отвечали на {ok} запросов из {len(prev['support'])}")
+    known = signal_support(prev)
+    if known:
+        ok = sum(1 for v in known.values() if v)
+        bits.append(f"база сигналов: блоки отвечали на {ok} запросов из {len(known)}")
     text = "; ".join(bits) + "."
     if prev.get("notes"):
         text += " Прошлые выводы: " + " | ".join(n["text"] for n in prev["notes"][-3:])
@@ -139,16 +140,24 @@ def brand_notes(home: Path, brand: str, about: str = "", limit: int = 10) -> Lis
     return rows[-limit:]
 
 
+def signal_support(record: Dict) -> Dict[str, bool]:
+    # Старые отметки «нет» могли возникнуть после таймаута или потери связи.
+    refused = set(record.get("signal_refusals", []))
+    return {key: value for key, value in record.get("support", {}).items()
+            if value is True or (value is False and key in refused)}
+
+
 def remember_support(home: Path, vin: Optional[str], results: Dict[str, bool]) -> None:
-    if not vin:
+    if not vin or not results:
         return
     rec = load(home, vin)
-    rec.setdefault("support", {}).update(results)
+    rec["support"] = {**signal_support(rec), **results}
+    rec["signal_refusals"] = sorted(key for key, value in rec["support"].items() if value is False)
     save(home, rec)
 
 
 def support(home: Path, vin: Optional[str]) -> Dict[str, bool]:
-    return load(home, vin).get("support", {}) if vin else {}
+    return signal_support(load(home, vin)) if vin else {}
 
 
 def cars(home: Path) -> List[Dict]:

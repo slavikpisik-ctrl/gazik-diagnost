@@ -87,6 +87,80 @@ def test_codes():
     assert tp20.decode_dtcs(b"\x58\x01\xFF\xFF\x88") == []
 
 
+def test_read_dtcs_uses_packed_sae_after_powertrain_rejects_vag_format(s, monkeypatch):
+    s.connect("sim", "vw-old", auto_check="no")
+    transport = s.session.transport
+    request = transport.request
+    requests = []
+    packed = True
+
+    def audi_request(tx, rx, payload, timeout):
+        if tx == 1:
+            requests.append(payload)
+            if packed:
+                if payload == tp20.READ_DTCS:
+                    return bytes.fromhex("7F 18 12")
+                if payload == tp20.READ_POWERTRAIN_DTCS:
+                    return bytes.fromhex("58 02 16 72 21 10 63 31")
+        return request(tx, rx, payload, timeout)
+
+    monkeypatch.setattr(transport, "request", audi_request)
+    faults = s.read_dtcs("vag", "engine")
+    assert "P1063, статус 0x31" in faults
+    assert "P1672, статус 0x21" in faults
+    assert requests == [tp20.READ_DTCS, tp20.READ_POWERTRAIN_DTCS]
+    requests.clear()
+    assert s.read_dtcs("vag", "engine") == faults
+    assert requests == [tp20.READ_POWERTRAIN_DTCS]
+    assert "P1063, статус 0x31" in s.uds_read("vag", "01", "18 00 FF 00")
+    assert "01130" in s.read_dtcs("vag", "03")
+
+    packed = False
+    requests.clear()
+    assert "16555 (= P0171)" in s.read_dtcs("vag", "engine")
+    assert requests == [tp20.READ_POWERTRAIN_DTCS, tp20.READ_DTCS]
+    requests.clear()
+    assert "16555 (= P0171)" in s.read_dtcs("vag", "engine")
+    assert requests == [tp20.READ_DTCS]
+
+    packed = True
+    s.read_dtcs("vag", "engine")
+    assert s.session.tp20_powertrain_dtcs == {1}
+    s.session.detach()
+    assert not s.session.tp20_powertrain_dtcs
+
+
+def test_read_dtcs_reports_truncated_tp20_reply(s, monkeypatch):
+    s.connect("sim", "vw-old", auto_check="no")
+    transport = s.session.transport
+    request = transport.request
+
+    def incomplete(tx, rx, payload, timeout):
+        if tx == 1 and payload == tp20.READ_DTCS:
+            return bytes.fromhex("58 01 10 63")
+        return request(tx, rx, payload, timeout)
+
+    monkeypatch.setattr(transport, "request", incomplete)
+    assert "неполный ответ TP2.0" in s.read_dtcs("vag", "engine")
+
+
+def test_rounds_preserve_readings_if_channel_closes(s, monkeypatch):
+    s.connect("sim", "vw-old")
+    transport = s.session.transport
+    request = transport.request
+    remaining = iter((True, False))
+
+    def unstable_request(tx, rx, payload, timeout):
+        if not next(remaining):
+            raise tp20.Tp20Error("блок закрыл канал TP2.0")
+        return request(tx, rx, payload, timeout)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(transport, "request", unstable_request)
+        out = s.uds_read("vag", "01", "21 01 *2")
+    assert "21 01=" in out and "полных кругов 1 из 2" in out
+
+
 def test_server_old_vw(s):
     o = s.connect("sim", "vw-old")
     assert "TP2.0" in o
@@ -137,3 +211,98 @@ def test_channel_dead_without_idle_check():
     bus.channels.clear()
     bus.ecus[0x01].session = 0
     assert t.request(0x01, 0, tp20.IDENT, 1.0)[:2] == b"\x5A\x9B"
+
+
+class FlakyBus(SimTp20Bus):
+    """Как Audi A6 03.12.2026: блок бросает канал посреди обмена и молчит на открытие ещё несколько попыток."""
+    drop_on = b"\x21"
+    drops = 0
+    silent = 0
+
+    def tester_frame(self, can_id, data):
+        if can_id == 0x200 and self.silent > 0:
+            self.silent -= 1
+            self.bus_log.append((can_id, bytes(data)))
+            return
+        super().tester_frame(can_id, data)
+
+    def _reply(self, ch, resp):
+        if self.drops > 0 and ch["ecu"].requests_seen[-1][:1] == self.drop_on:
+            self.drops -= 1
+            self.channels = {k: v for k, v in self.channels.items() if v is not ch}
+            self._emit(ch["rx"], b"\xA8")
+            return
+        super()._reply(ch, resp)
+
+
+@pytest.fixture
+def quick(monkeypatch):
+    waited = []
+    monkeypatch.setattr(tp20, "REOPEN_PAUSES", (0.01, 0.02, 0.03))
+    monkeypatch.setattr(tp20, "_pause", waited.append)
+    return waited
+
+
+def flaky():
+    bus = FlakyBus(list(old_vw_bus().ecus.values()))
+    return make(bus)
+
+
+def test_reading_survives_channel_closed_by_ecu(quick):
+    bus, t = flaky()
+    t.request(0x01, 0, tp20.IDENT, 0.3)
+    bus.drops, bus.silent = 1, 2
+    assert t.request(0x01, 0, b"\x21\x01", 0.3)[:2] == b"\x61\x01"
+    assert t.recovered == 1 and quick == [0.01, 0.02, 0.03]
+    t.request(0x01, 0, b"\x21\x02", 0.3)
+    assert len(quick) == 3                                   # дальше без задержек
+
+
+def test_change_is_never_repeated_after_channel_loss(quick):
+    bus, t = flaky()
+    t.request(0x01, 0, tp20.IDENT, 0.3)
+    bus.drops, bus.drop_on = 1, b"\x14"
+    with pytest.raises(tp20.Tp20Error, match="закрыл канал"):
+        t.request(0x01, 0, tp20.CLEAR_DTCS, 0.3)
+    assert bus.ecus[0x01].requests_seen.count(tp20.CLEAR_DTCS) == 1 and quick == []
+
+
+def test_absent_blocks_do_not_slow_the_scan(quick):
+    bus, t = flaky()
+    t.request(0x01, 0, tp20.IDENT, 0.3)
+    for addr in (0x42, 0x44):
+        with pytest.raises(tp20.Tp20Silent):
+            t.request(addr, 0, tp20.IDENT, 0.2)
+    assert quick == []
+    bus.silent = 99                                          # выключили зажигание
+    t.links[0x01].close()
+    with pytest.raises(tp20.Tp20Silent):
+        t.request(0x01, 0, b"\x21\x01", 0.2)
+    assert len(quick) == 3
+    with pytest.raises(tp20.Tp20Silent):
+        t.request(0x01, 0, b"\x21\x01", 0.2)
+    assert len(quick) == 3                                   # второй раз полный круг не ждём
+
+
+def test_first_request_waits_for_channel_left_by_previous_session(quick):
+    bus, t = flaky()
+    bus.silent = 1
+    assert t.request(0x01, 0, tp20.IDENT, 0.3)[:2] == b"\x5A\x9B" and quick == [0.02]
+
+
+def test_channel_test_from_ecu_is_answered():
+    bus, t = make()
+    t.request(0x01, 0, tp20.IDENT, 1.0)
+    link = t.links[0x01]
+    bus._emit(link.rx, b"\xA3")
+    assert t.request(0x01, 0, b"\x21\x01", 1.0)[:2] == b"\x61\x01"
+    assert (link.tx, tp20.CHANNEL_REPLY) in bus.bus_log
+
+
+def test_silent_vag_on_can_points_to_tp20(s):
+    s.connect("sim", "vw")
+    assert "TP2.0" not in s.read_dtcs("vag", "all")          # современный VW отвечает как надо
+    car = s.session.transport.car
+    car.ecus[:] = car.ecus[:1]
+    text = s.read_dtcs("vag", "all")
+    assert "Ответили блоков: 1," in text and "protocol='tp20'" in text

@@ -261,7 +261,10 @@ def test_tool_over_elm327(home, monkeypatch):
     t.simulate_warmup = lambda: warmup_profile(car)
     monkeypatch.setattr(srv, "session", Session(home))
     srv.session.attach(t, already_open=True)
-    assert "пошёл фоном" in srv.warmup_test(period=4)
-    out = srv.job_status(wait_seconds=40)
-    srv.session.detach()
+    try:
+        assert "пошёл фоном" in srv.warmup_test(period=4)
+        assert srv.session.job.finished.wait(timeout=40)
+        out = srv.job_status(wait_seconds=0)
+    finally:
+        srv.session.detach()
     assert "термостат открылся" in out and "в норме" in out

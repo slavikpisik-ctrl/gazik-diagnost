@@ -17,13 +17,15 @@ main{padding:32px 0}.heading{justify-content:space-between}h1,h2,p{margin:0}h1{f
 <section class="panel"><div class="tools"><h2>Лента событий</h2><label>Мост <select id="stream"><option value="">Последний активный</option></select></label><label>Показать <select id="filter"><option value="">Все события</option><option value="action">Действия</option><option value="bus">Обмен с ЭБУ</option><option value="error">Ошибки</option></select></label><button id="pause">Пауза</button></div><div id="feed"></div></section></main>
 <script>
 const el=id=>document.getElementById(id);
+if(location.pathname==='/observe')document.querySelector('header nav').hidden=true;
 let data=null, paused=false;
 const clock=t=>new Date(t*1000).toLocaleTimeString('ru-RU');
+const duration=ms=>Number.isFinite(ms)?(ms<1000?ms+' мс':(ms/1000).toLocaleString('ru-RU',{maximumFractionDigits:1})+' с'):'';
 function node(tag,txt,cls){const n=document.createElement(tag);n.textContent=txt;if(cls)n.className=cls;return n}
 function draw(){
  if(!data)return;
  const s=data.state, active=data.current, last=active||s;
- el('caption').textContent=active?'Начата операция · '+clock(active.t):'Последнее действие';
+ el('caption').textContent=active?'Начата операция · '+clock(active.t):['Последнее действие',duration(s.duration_ms)].filter(Boolean).join(' · ');
  el('action').textContent=last.title||'Ожидание действий ИИ';
  el('description').textContent=last.title?(last.detail||'Ответ получен'):'Запусти диагностику в чате на этом ноутбуке.';
  el('adapter').textContent=s.adapter||'Нет данных';
@@ -33,9 +35,12 @@ function draw(){
   const error=e.error||e.category==='error';
   if(filter==='error'&&!error||filter==='bus'&&e.category!=='bus'||filter==='action'&&e.category==='bus')continue;
   const row=node('div','','row'),desc=node('div','');
-  const kind=e.category==='bus'?'Обмен с ЭБУ':e.category==='link'?'Связь':e.phase==='start'?'Начало':'Результат';
-  row.append(node('time',clock(e.t)),node('span',error?'Ошибка · '+kind:e.changing?'Изменение · '+kind:kind,error||e.changing?'tag warn':'tag'));
-  desc.append(node('strong',e.title),node('div',(e.tx?e.tx+' → ':'')+(e.detail||''),'detail'));row.append(desc);fragment.append(row);
+  const kind=e.category==='bus'?'Обмен с ЭБУ':e.category==='link'?'Связь':e.phase==='start'?'Начало':e.phase==='progress'?'Этап':'Результат';
+  const label=error?'Ошибка · '+kind:e.changing?'Изменение · '+kind:kind;
+  row.append(node('time',clock(e.t)),node('span',[label,duration(e.duration_ms)].filter(Boolean).join(' · '),error||e.changing?'tag warn':'tag'));
+  desc.append(node('strong',e.title),node('div',(e.tx?e.tx+' → ':'')+(e.detail||''),'detail'));
+  if(e.wire){const wire=node('div',e.wire,'detail');wire.style.cssText='white-space:pre-wrap;font-family:Consolas,monospace';desc.append(wire)}
+  row.append(desc);fragment.append(row);
  }
  if(!fragment.childNodes.length)fragment.append(node('p',data.events.length?'Нет событий по этому фильтру.':'Здесь появятся вызовы моста и ответы блоков.','empty'));
  feed.replaceChildren(fragment);

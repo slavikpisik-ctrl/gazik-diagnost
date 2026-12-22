@@ -96,7 +96,7 @@ def _cars(home: Path) -> List[Dict]:
     for rec in experience.cars(home):
         cars.append({"vin10": _short_vin(rec.get("vin", "")), "brand": rec.get("brand", ""),
                      "visits": rec.get("visits", 0), "adapter": rec.get("adapter", ""),
-                     "support": rec.get("support", {}),
+                     "support": experience.signal_support(rec),
                      "notes": [scrub(n.get("text", "")) for n in rec.get("notes", [])]})
     return cars
 

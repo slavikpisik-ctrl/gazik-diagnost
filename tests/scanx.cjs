@@ -48,11 +48,14 @@ async function run(){
   const first = await radio.scan(()=>{});
   assert.deepEqual(sent.splice(0), [...Object.keys(setup), ...normal]);
   assert.deepEqual(Object.keys(first.answers), normal);
-  const result = await radio.scan(()=>{}, true);
+  const result = await radio.scan(()=>{}, {withFrame: true});
   assert.deepEqual(sent.splice(0), Object.keys(packet.answers));
   const cached = await radio.scan(()=>{});
   assert.deepEqual(cached, result);
   assert.deepEqual(sent.splice(0), normal);
+  const quick = await radio.scan(()=>{}, {codesOnly: true});
+  assert.deepEqual(sent.splice(0), ["03", "07"]);
+  assert.deepEqual(Object.keys(quick.answers).sort(), ["0100", "03", "07"]);
   const saved = packet.answers["03"];
   packet.answers["03"] = "NO DATA";
   assert.deepEqual(Object.keys((await radio.scan(()=>{})).answers), normal);

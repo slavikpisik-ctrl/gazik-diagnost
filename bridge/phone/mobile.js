@@ -2,6 +2,7 @@
 const el = id => document.getElementById(id);
 const canScan = window.isSecureContext && navigator.bluetooth && navigator.bluetooth.requestDevice;
 let key = "", job = null, result = null, tab = "plan", stamp = "", source = "";
+let unsent = null; // Только один законченный опрос в памяти открытой страницы.
 const clock = () => new Date().toLocaleTimeString("ru-RU", {hour12: false});
 const number = value => String(value).replace(".", ",");
 const valueOf = sensor => number(sensor.value) + " " + sensor.unit;
@@ -17,20 +18,31 @@ function error(message = "") {
   el("error").hidden = !message;
 }
 
+class LinkError extends Error {
+  constructor() {
+    super("Нет ответа ноутбука. Проверь Tailscale и окно «Газика».");
+  }
+}
+
 async function api(path, body, token, owner) {
   const controller = new AbortController();
   if (owner) owner.controller = controller;
   const timer = setTimeout(() => controller.abort(), 10000);
+  let response;
   try {
-    const response = await fetch(path, {
+    response = await fetch(path, {
       method: "POST", headers: {"Content-Type": "application/json", Authorization: "Bearer " + token},
       redirect: "error", body: JSON.stringify(body), signal: controller.signal
     });
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.error || "Ошибка ноутбука.");
-    return data;
+    if ([502, 503, 504].includes(response.status)) throw new LinkError();
+    if (!response.ok) {
+      const data = await response.json().catch(() => null);
+      throw new Error(data?.error || "Ошибка ноутбука.");
+    }
+    return await response.json();
   } catch (err) {
-    if (err.name !== "Error") throw new Error("Нет ответа ноутбука. Проверь Tailscale и окно «Газика».");
+    if (!response || err.name === "AbortError" || err.name === "TypeError") throw new LinkError();
+    if (err.name === "SyntaxError") throw new Error("Не удалось разобрать ответ ноутбука.");
     throw err;
   } finally {
     clearTimeout(timer);
@@ -38,7 +50,11 @@ async function api(path, body, token, owner) {
 }
 
 function controls() {
+  el("start").hidden = !!result || !!unsent || !!job?.retry;
+  el("retry").hidden = !!job || !unsent;
+  el("retry").textContent = unsent ? "Отправить снимок за " + unsent.time : "";
   el("scan").hidden = !canScan || !!job;
+  el("quick").hidden = el("scan").hidden;
   el("hint").hidden = !!canScan;
   el("stop").hidden = !job || !job.radio;
   el("demo").hidden = !!job;
@@ -91,7 +107,7 @@ function draw() {
   const block = selected();
   const {stored, pending, sensors, causes, facts, plan, frame} = block;
   const button = el("frame");
-  button.hidden = !(tab === "codes" && job && job.radio && stored && stored.length);
+  button.hidden = !(tab === "codes" && job && !job.codesOnly && job.radio && stored && stored.length);
   button.disabled = !!(job && job.wantFrame);
   button.textContent = button.disabled ? "Запрошен стоп-кадр…" :
     frame === undefined ? "Прочитать стоп-кадр" : "Повторить чтение стоп-кадра";
@@ -162,18 +178,19 @@ function draw() {
   }
 }
 
-function show(report, demo) {
+function show(report, demo, {time = clock(), codesOnly = false} = {}) {
   if (result && !report.blocks.some(block => block.ecu === el("ecu").value)) {
     throw new Error("Выбранный ЭБУ " + el("ecu").value + " перестал отвечать. Показан предыдущий снимок.");
   }
   result = report;
-  source = demo ? "Демо" : "ScanX";
-  stamp = clock();
+  source = codesOnly ? "ScanX · только ошибки" : (demo ? "Демо" : "ScanX");
+  stamp = time;
   el("mode").textContent = demo ? "Демо · Эмулятор" : "ScanX · Опрос идёт";
   el("mode").classList.toggle("caution", demo);
   el("stamp").textContent = stamp;
   el("start").hidden = true;
-  el("result").hidden = el("meters").hidden = false;
+  el("result").hidden = false;
+  el("meters").hidden = el("tabs").hidden = codesOnly;
   const picker = el("ecu");
   const addresses = report.blocks.map(b => b.ecu);
   if (addresses.join() !== Array.from(picker.options, opt => opt.value).join()) {
@@ -197,16 +214,46 @@ function stop(message = "") {
   controls();
 }
 
-async function start(demo) {
+async function sendSnapshot(owner, snapshot) {
+  try {
+    return await api("/scan", snapshot.packet, key, owner);
+  } catch (err) {
+    // Отмена, ошибка авторизации или отказ анализатора не ставят снимок в очередь.
+    if (job === owner && err instanceof LinkError) unsent = snapshot;
+    throw err;
+  }
+}
+
+el("retry").onclick = async () => {
+  if (job || !unsent) return;
+  const snapshot = unsent;
+  unsent = null;
+  const owner = {retry: true, codesOnly: snapshot.codesOnly};
+  job = owner;
+  if (snapshot.codesOnly) tab = "codes";
+  error();
+  controls();
+  el("status").textContent = "Отправляю снимок за " + snapshot.time + "…";
+  try {
+    const report = await sendSnapshot(owner, snapshot);
+    if (job !== owner) return;
+    show(report, false, snapshot);
+    stop("Снимок разобран. Опрос остановлен.");
+  } catch (err) {
+    if (job === owner) stop(err.message);
+  }
+};
+
+async function start(demo, codesOnly = false) {
   if (job) return;
-  const owner = {};
+  unsent = null;
+  const owner = {codesOnly, wantFrame: false};
   job = owner;
   const progress = text => { if (job === owner) el("status").textContent = text; };
   if (!demo) owner.radio = new ScanX(message => { if (job === owner) stop(message); });
   result = null;
-  tab = "plan";
+  tab = codesOnly ? "codes" : "plan";
   el("result").hidden = el("meters").hidden = true;
-  el("start").hidden = false;
   el("ecu").replaceChildren();
   el("stamp").textContent = "";
   el("mode").classList.toggle("caution", demo);
@@ -230,13 +277,18 @@ async function start(demo) {
       // Кнопка ставит чтение в очередь. В середине обычного цикла ничего не отправляем.
       const withFrame = owner.wantFrame;
       const packet = await owner.radio.scan(cmd =>
-        progress((cmd.startsWith("02") ? "Читаю стоп-кадр · " : "Читаю OBD-II · ") + cmd), withFrame);
+        progress((cmd.startsWith("02") ? "Читаю стоп-кадр · " : "Читаю OBD-II · ") + cmd), {codesOnly, withFrame});
       if (job !== owner) return;
       progress("Ноутбук разбирает ответы…");
-      const report = await api("/scan", packet, key, owner);
+      const snapshot = {packet, time: clock(), codesOnly};
+      const report = await sendSnapshot(owner, snapshot);
       if (job !== owner) return;
       if (withFrame) owner.wantFrame = false;
-      show(report, false);
+      show(report, false, snapshot);
+      if (codesOnly) {
+        stop("Сохранённые и ожидающие ошибки опрошены");
+        return;
+      }
       progress("Получен разбор с ноутбука");
       await new Promise(resolve => setTimeout(resolve, 1200));
     }
@@ -250,19 +302,20 @@ el("tabs").onclick = event => {
 };
 el("ecu").onchange = draw;
 el("frame").onclick = () => {
-  if (!job || !job.radio) return;
+  if (!job || !job.radio || job.codesOnly) return;
   job.wantFrame = true;
   draw();
 };
 el("demo").onclick = () => start(true);
 el("scan").onclick = () => start(false);
+el("quick").onclick = () => start(false, true);
 el("stop").onclick = () => stop();
-el("exit").onclick = () => { stop(); key = ""; location.reload(); };
+el("exit").onclick = () => { unsent = null; stop(); key = ""; location.reload(); };
 el("copy").onclick = async () => {
   const b = selected();
   const lines = [source + " · ЭБУ " + b.ecu + " · " + stamp,
     ...modes.map(([id, title]) => title + " — " + codeList(b[id])),
-    "Текущие показания",
+    ...(b.sensors.length ? ["Показания при опросе"] : []),
     ...b.sensors.map(s => s.name + " — " + valueOf(s)),
     ...(b.frame === null ? [noFrame] : b.frame ? [
       "Стоп-кадр " + b.frame.code + (b.frame.partial ? " · Неполный" : ""),
@@ -276,7 +329,11 @@ el("copy").onclick = async () => {
     setTimeout(() => { el("copy").textContent = "Скопировать отчёт"; }, 2000);
   } catch { error("Браузер не разрешил копирование. Выдели текст вручную."); }
 };
-window.addEventListener("pagehide", () => { if (job) stop(); });
+window.addEventListener("pagehide", () => {
+  unsent = null;
+  if (job) stop();
+  else controls();
+});
 document.addEventListener("visibilitychange", () => {
   if (document.hidden && job && job.radio && job.radio.device) stop("Страница ушла в фон. Подключи ScanX заново.");
 });

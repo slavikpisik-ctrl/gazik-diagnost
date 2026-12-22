@@ -14,7 +14,7 @@ from bridge.session import Session
 from bridge.transports.base import NoResponse, TransportError
 from bridge.transports.elm327 import Elm327Transport
 from bridge.transports.j2534 import J2534Transport
-from bridge.transports.sim import EPB_STATE_DID, SimTransport, audi_car, demo_car
+from bridge.transports.sim import EPB_STATE_DID, SimEcu, SimTransport, audi_car, demo_car
 from tests.fakes import FakeElm, FakeJ2534Api
 
 
@@ -408,6 +408,40 @@ def test_full_check(home, monkeypatch):
     old = srv.full_check()
     assert "TP2.0" in old and "16555 (= P0171)" in old
     srv.session.detach()
+
+
+@pytest.mark.parametrize("late_gearbox", (False, True))
+def test_full_check_connects_and_reuses_obd_results(s, monkeypatch, late_gearbox):
+    transport = SimTransport(profile="kia")
+    transport.open()
+    monkeypatch.setattr(s, "_auto_transport", lambda *_: transport)
+    if late_gearbox:
+        transport.car.ecus.append(SimEcu("gearbox", 0x7E1, 0x7E9, obd=True,
+                                        obd_pids={0: b"\x00" * 4}, obd_stored=[b"\x10\x63"]))
+        request = transport.request_functional
+        first_stored = True
+
+        def late_reply(tx, payload, timeout):
+            nonlocal first_stored
+            replies = request(tx, payload, timeout)
+            if first_stored and payload == b"\x03":
+                first_stored = False
+                return [(cid, data) for cid, data in replies if cid != 0x7E9]
+            return replies
+
+        monkeypatch.setattr(transport, "request_functional", late_reply)
+
+    result = s.full_check("троит на холодную")
+
+    assert "== Разбор ==" in result and "P0171" in result
+    assert "троит на холодную" in result
+    assert not s.session.job.stop_event.is_set()
+    rows = [json.loads(line) for line in s.session.journal_path.read_text("utf-8").splitlines()]
+    functional = [row["req"] for row in rows if row.get("kind") == "functional"]
+    assert functional.count("0902") == functional.count("07") == 1
+    assert functional.count("03") == (2 if late_gearbox else 1)
+    if late_gearbox:
+        assert "P1063" in result.split("== Разбор ==", 1)[1]
 
 
 def test_kline_kwp_on_emulator(home, monkeypatch):

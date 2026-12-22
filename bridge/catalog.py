@@ -12,7 +12,7 @@ import re
 import sqlite3
 from contextlib import closing
 from pathlib import Path
-from typing import Dict, List, NamedTuple, Tuple
+from typing import Dict, List, NamedTuple, Optional, Tuple
 
 from . import service_match as sm
 from .brands import available_brands
@@ -61,7 +61,8 @@ def record(home: Path, fp: Dict[str, str], brand: str, source: str = "read", kin
     p.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
 
 
-def where(home: Path, fp: Dict[str, str], exclude: str = "") -> List[Tuple[str, str]]:
+def where(home: Path, fp: Dict[str, str], exclude: str = "", *,
+          procedures: Optional[List[Dict]] = None) -> List[Tuple[str, str]]:
     """На каких марках встречается такой же блок - из каталога и из записанных процедур.
     -> [(марка, 'есть запись функции'|'видел на машине')], без exclude. Сначала - где есть запись."""
     out: Dict[str, str] = {}
@@ -69,7 +70,7 @@ def where(home: Path, fp: Dict[str, str], exclude: str = "") -> List[Tuple[str, 
     if key:
         for b, src in _load(home).get(key, {}).get("brands", {}).items():
             out[b] = src
-    for pr in sm._procedures(home):                   # записанная процедура - сильный источник
+    for pr in sm._procedures(home) if procedures is None else procedures:
         cfp = pr["module_id"] if "supplier" in (pr["module_id"] or {}) else sm.fingerprint(pr["module_id"])
         if sm.score(fp, cfp) >= 100:
             out[pr["brand"]] = "recorded"
@@ -89,6 +90,21 @@ def summary(home: Path, system: str = "") -> List[dict]:
         rows.append({"supplier": e.get("supplier", ""), "name": e.get("name", ""),
                      "hw": key if "|" not in key else "", "kind": e.get("kind", ""), "brands": brands})
     rows.sort(key=lambda r: (-len(r["brands"]), r["supplier"]))
+    for path in sorted((home / "brands").glob("*/block_references.json")):
+        for ref in json.loads(path.read_text(encoding="utf-8")):
+            if not system or ref["kind"] == system:
+                labels = [f"опубликованный скан, ПО {ref['sw']}", ref.get("dataset"), ref.get("scope")]
+                sources = " · ".join(filter(None, (ref["source"], ref.get("corroboration"))))
+                rows.append({"hw": ref["hw"], "supplier": "", "name": ref["name"], "kind": ref["kind"],
+                             "brands": [(path.parent.name, ", ".join(filter(None, labels)) + " — " + sources)]})
+    for path in sorted((home / "brands").glob("*/modules.json")):
+        for module in json.loads(path.read_text(encoding="utf-8")).get("modules", []):
+            kind = module.get("system", "")
+            if module.get("part") and (not system or kind == system):
+                labels = ["паспорт из словаря, ПО " + (module.get("sw") or "?"), module.get("scope")]
+                rows.append({"hw": module["part"], "supplier": module.get("supplier", ""),
+                             "name": module["name"], "kind": kind,
+                             "brands": [(path.parent.name, ", ".join(filter(None, labels)))]})
     return rows
 
 

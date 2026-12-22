@@ -297,6 +297,7 @@ class Snapshot:
     freeze_code: str = ""                                          # код, записавший стоп-кадр
     selftests: List[List[int]] = field(default_factory=list)       # режим 06: [ЭБУ, MID, TID, ед., знач, мин, макс]
     visit: str = ""                   # имя журнала текущего подключения, у старых снимков пусто
+    freeze_ecu: Optional[int] = None  # адрес источника стоп-кадра по CAN
 
     def get(self, pid: int) -> Optional[float]:
         return self.live.get(f"{pid:02X}")
@@ -318,6 +319,21 @@ class Snapshot:
     @staticmethod
     def load(path: Path) -> "Snapshot":
         return Snapshot(**json.loads(path.read_text("utf-8")))
+
+
+def freeze_text(snap: Snapshot) -> str:
+    parts = []
+    for pid, title in (("0C", "{:g} об/мин"), ("04", "нагрузка {:g} %"), ("05", "ОЖ {:g} °C"),
+                       ("0D", "{:g} км/ч")):
+        value = snap.freeze.get(pid)
+        if value is not None:
+            parts.append(title.format(value))
+    if "06" in snap.freeze and "07" in snap.freeze:
+        parts.append(f"коррекции {snap.freeze['06']:+g} / {snap.freeze['07']:+g} %")
+    if snap.freeze_ecu is not None:
+        parts.append(f"блок {snap.freeze_ecu:X}")
+    heading = "стоп-кадр" + (f" {snap.freeze_code}" if snap.freeze_code else "")
+    return heading + (": " + ", ".join(parts) if parts else "")
 
 
 @dataclass
@@ -407,25 +423,15 @@ def analyze(snap: Snapshot, other: Optional[Snapshot] = None) -> Report:
             add("thermostat", 3, f"после {runtime / 60:.0f} мин работы только {ect:g} °C")
 
     # --- стоп-кадр: при каких условиях записался код ---
-    if snap.freeze:
-        fz = lambda pid: snap.freeze.get(f"{pid:02X}")       # noqa: E731
-        f_rpm, f_load, f_ect, f_spd = fz(0x0C), fz(0x04), fz(0x05), fz(0x0D)
-        trims = [v for v in (fz(0x06), fz(0x07)) if v is not None]
-        parts = []
-        for val, txt in ((f_rpm, "{:g} об/мин"), (f_load, "нагрузка {:g} %"), (f_ect, "ОЖ {:g} °C"),
-                         (f_spd, "{:g} км/ч")):
-            if val is not None:
-                parts.append(txt.format(val))
-        if len(trims) == 2:
-            parts.append(f"коррекции {trims[0]:+g} / {trims[1]:+g} %")
-        if parts:
-            facts.append(f"стоп-кадр {snap.freeze_code or ''}: " + ", ".join(parts))
+    if snap.freeze or snap.freeze_code:
+        facts.append(freeze_text(snap))
+        f_rpm, f_load, f_ect = snap.freeze.get("0C"), snap.freeze.get("04"), snap.freeze.get("05")
         lean = snap.freeze_code in ("P0171", "P0174")
         if lean and f_rpm is not None:
-            if 400 < f_rpm < 1100 and not f_spd and (f_load is None or f_load < 40):
+            if 400 < f_rpm < 1100 and not snap.freeze.get("0D") and (f_load is None or f_load < 40):
                 add("vacuum_leak", 2, "код записан на холостом: бедно на ХХ - типично для подсоса")
-            elif f_rpm > 2000 or (f_load is not None and f_load > 60):
-                add("fuel_delivery", 3, "код записан под нагрузкой: бедно на оборотах - типично для недолива")
+            elif f_rpm > 400 and f_load is not None and f_load > 60:
+                add("fuel_delivery", 3, "код записан под нагрузкой: проверить давление и подачу топлива")
         if f_ect is not None and f_ect < 50 and snap.freeze_code:
             facts.append(f"код записан на холодном двигателе ({f_ect:g} °C): проверять на холодную")
 

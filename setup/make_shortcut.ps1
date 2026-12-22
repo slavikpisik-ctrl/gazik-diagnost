@@ -18,4 +18,11 @@ $s.WorkingDirectory = $root
 $s.IconLocation = (Join-Path $root 'setup\gazik.ico') + ',0'
 $s.Description = 'Газик Диагност: диагностика автомобиля'
 $s.Save()
+$observer = $shell.CreateShortcut((Join-Path $desktop 'Газик — Монитор ИИ.lnk'))
+$observer.TargetPath = $pyw
+$observer.Arguments = '-m bridge.gui --observe'
+$observer.WorkingDirectory = $root
+$observer.IconLocation = $s.IconLocation
+$observer.Description = 'Наблюдение за действиями ИИ и обменом с блоками в реальном времени'
+$observer.Save()
 Write-Host "Ярлык готов: $lnk" -ForegroundColor Green

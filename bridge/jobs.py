@@ -83,6 +83,9 @@ class Job:
     def active(self) -> bool:
         return self._thread.is_alive()
 
+    def running_here(self) -> bool:
+        return threading.current_thread() is self._thread
+
     def stop(self, wait: float = 6.0) -> None:
         if not self.reason and not self.finished.is_set():
             self.reason = "stop"

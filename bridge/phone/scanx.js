@@ -85,6 +85,7 @@ const ScanX = (() => {
           if (!/ELM|SCANX|ROKODIL|STN/.test(clean)) throw new Error("Устройство не опознано как ELM327.");
         } else if (cmd === "0100") {
           if (!clean.includes("4100")) throw new Error("ЭБУ не ответил. Включи зажигание и проверь разъём.");
+          this.supportReply = reply;
         } else if (cmd === "ATDPN") {
           if (!/^A?[6789]$/.test(clean)) throw new Error("Нужен автомобиль с OBD-II по CAN.");
           this.protocol = clean.slice(-1);
@@ -117,9 +118,10 @@ const ScanX = (() => {
       });
     }
 
-    async scan(progress, withFrame = false) {
-      const answers = {};
-      for (const cmd of withFrame ? reads.concat(frameReads) : reads) {
+    async scan(progress, {codesOnly = false, withFrame = false} = {}) {
+      const answers = codesOnly ? {"0100": this.supportReply} : {};
+      const commands = codesOnly ? ["03", "07"] : reads;
+      for (const cmd of withFrame && !codesOnly ? commands.concat(frameReads) : commands) {
         progress(cmd);
         answers[cmd] = await this.ask(cmd);
         if (/STOPPED|CAN ERROR|BUS ERROR|UNABLE TO CONNECT|LV RESET|BUFFER FULL/i.test(answers[cmd])) {
@@ -127,6 +129,7 @@ const ScanX = (() => {
         }
       }
       // Сохраняем только в этом соединении, пока ответ 03 всех ЭБУ совпадает целиком.
+      if (codesOnly) return {protocol: this.protocol, answers};
       if (withFrame) {
         this.frame = {stored: answers["03"], data: {}};
         for (const cmd of frameReads) this.frame.data[cmd] = answers[cmd];

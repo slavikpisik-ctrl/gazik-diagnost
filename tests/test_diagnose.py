@@ -39,6 +39,97 @@ def test_healthy_engine_no_false_alarm(s):
     assert "Явных причин" in out, out
 
 
+def test_obd_scan_distinguishes_empty_codes_from_missing_or_incomplete_replies(s, monkeypatch):
+    s.connect("sim", "leak", auto_check="no")
+    obd = s._obd
+    replies = {
+        b"\x01\x00": [(0x7E8, bytes.fromhex("410000000000")), (0x7E9, bytes.fromhex("410000000000"))],
+        b"\x03": [(0x7E8, b"\x43\x00"), (0x7E9, b"\x43\x01")],
+        b"\x07": [(0x7E9, b"\x43\x01\x01\x71"), (0x7E8, b"\x7F\x07\x11")],
+        b"\x0A": [],
+    }
+
+    def replay(transport, request, timeout=1.0):
+        if request in replies:
+            return replies[request]
+        return obd(transport, request, timeout)
+
+    monkeypatch.setattr(s, "_obd", replay)
+    result = s.obd_scan()
+    assert "Сохранённые коды: нет в полученных ответах\n  Без полного ответа: 7E9" in result
+    assert "Ожидающие коды: блоки не дали полного положительного ответа" in result
+    assert "Постоянные коды: ответов не было" in result and "P0171" not in result
+
+
+def test_obd_scan_reuses_vin_until_reconnect(s):
+    s.connect("sim", "leak", auto_check="no")
+    first = s.obd_scan()
+    assert s.session.vin and s.session.vin in first
+
+    s.session.transport.car.ecu("engine").obd_stored = []
+    second = s.obd_scan()
+    assert s.session.vin in second
+    assert "Сохранённые коды: нет" in second
+    journal = s.session.journal_path.read_text(encoding="utf-8")
+    assert journal.count('"req": "0902"') == 1
+
+    s.session.detach()
+    assert s.session.vin is None
+    s.connect("sim", "misfire", auto_check="no")
+    new_vin = "XSIMCAR0000000002"
+    s.session.transport.car.ecu("engine").vin = new_vin
+    assert new_vin in s.obd_scan()
+    assert s.session.vin == new_vin
+
+
+def test_obd_scan_checks_pid_pages_per_ecu(s, monkeypatch):
+    s.connect("sim", "leak", auto_check="no")
+    obd = s._obd
+    requests = []
+    replies = {
+        b"\x01\x00": [(0x7E9, bytes.fromhex("410088180011")), (0x7E8, bytes.fromhex("4100BE3EA813"))],
+        b"\x01\x20": [(0x7E8, bytes.fromhex("4120A007F011")), (0x7E9, bytes.fromhex("412080018001"))],
+        b"\x01\x40": [(0x7E9, bytes.fromhex("414040800000")), (0x7E8, bytes.fromhex("4140FED00401"))],
+        b"\x01\x60": [(0x7E8, bytes.fromhex("416000080000"))],
+        b"\x01\x31": [(0x7E9, bytes.fromhex("4131AC8F")), (0x7E8, bytes.fromhex("4131BD18"))],
+    }
+
+    def replay(transport, request, timeout=1.0):
+        requests.append(request)
+        return replies[request] if request in replies else obd(transport, request, timeout)
+
+    monkeypatch.setattr(s, "_obd", replay)
+    result = s.obd_scan()
+    assert b"\x01\x60" in requests and b"\x01\x4e" not in requests
+    assert "мотор - 48 408 км" in result and "коробка - 44 175 км" in result
+    assert "Поддерживаемых параметров живых данных: мотор" in result
+
+    replies[b"\x01\x40"] = replies[b"\x01\x40"][:1]  # страница двигателя не пришла
+    requests.clear()
+    assert "(часть списка)" in s.obd_scan()
+    assert b"\x01\x4e" in requests
+
+
+def test_obd_scan_assesses_cleared_codes_per_ecu(s, monkeypatch):
+    s.connect("sim", "leak", auto_check="no")
+    obd = s._obd
+    replies = {
+        b"\x01\x00": [(0x7E8, bytes.fromhex("410000000001")), (0x7E9, bytes.fromhex("410000000001"))],
+        b"\x01\x20": [(0x7E8, bytes.fromhex("412000018000")), (0x7E9, bytes.fromhex("412000018000"))],
+        b"\x01\x01": [(0x7E8, bytes.fromhex("410100040000")), (0x7E9, bytes.fromhex("410100040000"))],
+        b"\x01\x30": [(0x7E8, b"\x41\x30\x64"), (0x7E9, b"\x41\x30\x01")],
+        b"\x01\x31": [(0x7E8, b"\x41\x31\x00\x05"), (0x7E9, b"\x41\x31\x01\x00")],
+    }
+
+    def replay(transport, request, timeout=1.0):
+        return replies[request] if request in replies else obd(transport, request, timeout)
+
+    monkeypatch.setattr(s, "_obd", replay)
+    assert "недавно стёрты" not in s.obd_scan()
+    replies[b"\x01\x31"][1] = (0x7E9, b"\x41\x31\x00\x07")
+    assert "недавно стёрты (коробка: пробег после сброса 7 км" in s.obd_scan()
+
+
 def test_symptoms_and_cylinder(s):
     s.connect("sim")
     out = s.diagnose(symptoms="троит на холостых")
@@ -55,6 +146,7 @@ def test_after_repair_compare(s):
     import time; time.sleep(1.1)                              # другое имя снимка
     after = s.diagnose(compare_with=name)
     assert "ПОСЛЕ РЕМОНТА: ушли коды P0171" in after
+    assert s.session.vin and s.session.journal_path.read_text(encoding="utf-8").count('"req": "0902"') == 1
 
 
 def test_idle_vs_2500_distinguishes_leak_from_fuel():
@@ -133,6 +225,32 @@ def test_freeze_frame_separates_leak_from_pump(home, monkeypatch):
     assert "3400 об/мин" in pump and "95 км/ч" in pump and "код записан под нагрузкой" in pump
     assert pump.split("ВЕРОЯТНЫЕ ПРИЧИНЫ:")[1].split("\n")[1].strip().startswith("1. Недолив")
     srv.session.detach()
+
+
+def test_freeze_frame_uses_only_selected_ecu_and_frame(s, home, monkeypatch):
+    s.connect("sim", "leak", auto_check="no")
+    obd = s._obd
+
+    def replies(transport, request, timeout=1.0):
+        answers = obd(transport, request, timeout)
+        if request[:1] != b"\x02":
+            return answers
+        if request == b"\x02\x02\x00":
+            return [(0x7E9, bytes.fromhex("4202000700")), *answers]
+        if request == b"\x02\x0D\x00":
+            return [(0x7E9, bytes.fromhex("420D0064"))]
+        if request == b"\x02\x0C\x00":
+            return [(0x7E9, bytes.fromhex("420C003E80")), (0x7E8, bytes.fromhex("420C013E80")), *answers]
+        return answers
+
+    monkeypatch.setattr(s, "_obd", replies)
+    result = s.diagnose()
+    name = s.session.last_snapshot
+    snap = dg.Snapshot.load(home / "logs" / "diag" / f"{name}.json")
+    assert snap.freeze_code == "P0171" and snap.freeze_ecu == 0x7E8
+    assert snap.freeze["0C"] == 780 and "0D" not in snap.freeze
+    assert "стоп-кадр P0171: 780 об/мин" in result and "блок 7E8" in result
+    assert dg.freeze_text(snap) in s.snapshot_review(name)
 
 
 def test_mode06_verdicts():

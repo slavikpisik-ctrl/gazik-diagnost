@@ -66,6 +66,9 @@ class Session:
         self.capture: Optional[CaptureJob] = None
         self.job = None                           # фоновый замер (jobs.Job): прогрев, долгая запись
         self.kwp_seen: set = set()                # (tx, rx) блоков, ответивших по KWP2000 (BMW E-серия)
+        self.tp20_powertrain_dtcs: set[int] = set()
+        self.obd_functional_mode01: set[int] = set()
+        self.obd_pid_map: Optional[tuple[int, frozenset[int]]] = None
         self.vin: Optional[str] = None            # VIN машины на связи (для опыта машин)
         self.journal_path: Optional[Path] = None
         self.last_snapshot = ""
@@ -116,7 +119,11 @@ class Session:
 
     # -- адаптер -------------------------------------------------------------------
     def attach(self, transport: Transport, already_open: bool = False) -> None:
-        self.detach()
+        # При первом подключении FullCheckJob сам открывает адаптер из своего потока.
+        # При смене транспорта старый замер по-прежнему должен остановиться.
+        job = self.job
+        initial_job = self.transport is None and job is not None and job.running_here()
+        self.detach(stop_job=not initial_job)
         self.last_snapshot = ""
         folder = self.home / "logs" / "sessions"
         folder.mkdir(parents=True, exist_ok=True)
@@ -133,10 +140,13 @@ class Session:
         self.keepalive.attach(transport)
         self.write_journal({"t": time.time(), "kind": "connect", "adapter": self.activity.adapter})
 
-    def detach(self) -> None:
+    def detach(self, *, stop_job: bool = True) -> None:
         self.kwp_seen = set()
+        self.tp20_powertrain_dtcs.clear()
+        self.obd_functional_mode01.clear()
+        self.obd_pid_map = None
         self.vin = None
-        if self.job is not None and self.job.active:
+        if stop_job and self.job is not None and self.job.active:
             self.job.stop()
         self.keepalive.detach()
         if self.capture is not None and self.capture.active:

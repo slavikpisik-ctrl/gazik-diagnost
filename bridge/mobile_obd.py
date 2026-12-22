@@ -22,6 +22,8 @@ def _replies(command: str, raw: str, extended: bool):
     invalid = set()
     for line in raw.upper().splitlines():
         line = "".join(line.split())
+        if command == "0100":
+            line = line.removeprefix("SEARCHING...")
         if not line or line == command:
             continue
         match = CAN_HEADER.fullmatch(line)
@@ -50,7 +52,8 @@ def _replies(command: str, raw: str, extended: bool):
             request = bytes.fromhex(command)
             # В режиме 02 сверяем также номер кадра (только 00).
             prefix = bytes([request[0] + 0x40]) + request[1:]
-            if p.startswith(prefix) and len(p) == len(prefix) + obd2.pid_len(request[1]):
+            size = 4 if command == "0100" else obd2.pid_len(request[1])
+            if p.startswith(prefix) and len(p) == len(prefix) + size:
                 complete[ecu] = p[len(prefix):]
     return {addr: value for addr, value in complete.items() if addr not in invalid}
 
@@ -68,7 +71,7 @@ def _sensors(data, commands):
     return values, sensors
 
 
-def _report(ecu: int, data: dict, frame_requested: bool) -> dict:
+def _report(ecu: int, data: dict, frame_requested: bool, codes_only: bool) -> dict:
     live, sensors = _sensors(data, READS[2:])
     rpm = live.get("0C")
     # Без оборотов нельзя судить о просадке на заглушенном моторе.
@@ -85,10 +88,11 @@ def _report(ecu: int, data: dict, frame_requested: bool) -> dict:
         extra["frame"] = None
         raw = data.get("020200")
         if raw and raw != b"\x00\x00" and (code := dtc2_to_sae(*raw)) in stored:
+            snap.freeze_ecu = ecu
             snap.freeze_code = code
             snap.freeze, readings = _sensors(data, FRAME_READS[1:])
             extra["frame"] = dict(code=code, sensors=readings, partial=len(readings) < len(FRAME_READS) - 1)
-    report = diagnose.analyze(snap)
+    report = diagnose.Report([], [], []) if codes_only else diagnose.analyze(snap)
 
     def codes(mode):
         if mode not in data:
@@ -108,11 +112,16 @@ def analyze(packet: dict) -> dict:
     proto, answers = packet["protocol"], packet["answers"]
     if proto not in ("6", "7", "8", "9"):
         raise ValueError("Эта версия работает с OBD-II по CAN.")
-    if not isinstance(answers, dict) or set(answers) not in (set(READS), set(READS + FRAME_READS)):
+    quick_reads = ("0100", "03", "07")
+    if not isinstance(answers, dict) or set(answers) not in (set(quick_reads), set(READS), set(READS + FRAME_READS)):
         raise ValueError("Неверный набор запросов OBD-II.")
     frame_requested = "020200" in answers
     blocks = {}
-    for command in (READS + FRAME_READS if frame_requested else READS):
+    codes_only = set(answers) == set(quick_reads)
+    commands = quick_reads if codes_only else READS
+    if frame_requested:
+        commands += FRAME_READS
+    for command in commands:
         raw = answers[command]
         if not isinstance(raw, str) or not raw.isascii() or len(raw) > 8192:
             raise ValueError("Неверный формат ответа ScanX.")
@@ -123,7 +132,7 @@ def analyze(packet: dict) -> dict:
             blocks.setdefault(ecu, {})[command] = value
     if not blocks:
         raise ValueError("Нет полных ответов ЭБУ. Проверь зажигание и разъём ScanX.")
-    return {"blocks": [_report(ecu, blocks[ecu], frame_requested) for ecu in sorted(blocks)]}
+    return {"blocks": [_report(ecu, blocks[ecu], frame_requested, codes_only) for ecu in sorted(blocks)]}
 
 
 def demo_packet(fault="leak") -> dict:

@@ -75,6 +75,18 @@ def test_stopped_cranking_or_moving_frame_is_not_idle(rpm, speed):
     assert "записан на холостом" not in str(analyze(packet))
 
 
+@pytest.mark.parametrize("rpm,load", [
+    ("00 00", "7E8 04 42 04 00 E6"),
+    ("35 20", "7E8 04 42 04 00 14"),
+    ("35 20", "NO DATA"),
+])
+def test_frame_fuel_delivery_requires_measured_load_and_running_engine(rpm, load):
+    packet = demo_packet("pump")
+    packet["answers"]["020C00"] = f"7E8 05 42 0C 00 {rpm}"
+    packet["answers"]["020400"] = load
+    assert "код записан под нагрузкой" not in str(analyze(packet)["blocks"][0]["causes"])
+
+
 def test_frame_never_substitutes_a_missing_live_ecu_or_a_complete_request_set():
     packet = demo_packet()
     packet["answers"].update(dict.fromkeys(READS, "NO DATA"))
@@ -97,6 +109,21 @@ def test_extended_can_multiframe_interleaved():
     assert eng["pending"][0]["code"] == "P0301"
     assert box["stored"] == [] and box["pending"] is None
     assert "цилиндра 1 и 1" not in str(eng["plan"])
+
+
+def test_codes_only_includes_each_ecu_and_marks_missing_pending(receiver):
+    packet = demo_packet()
+    packet["answers"] = {"03": packet["answers"]["03"], "07": "NO DATA",
+                         "0100": "0100\rSEARCHING...\r7EA 06 41 00 80 00 00 00"}
+    status, payload = request(receiver, "/scan", json.dumps(packet))
+    engine, gearbox, silent = json.loads(payload)["blocks"]
+    assert status == 200 and engine["ecu"] == "7E8" and gearbox["ecu"] == "7E9"
+    assert engine["stored"][0]["code"] == "P0171" and gearbox["stored"] == []
+    assert engine["pending"] is None and gearbox["pending"] is None
+    assert silent["ecu"] == "7EA" and silent["stored"] is None and silent["pending"] is None
+    assert not any(engine[k] for k in ("causes", "facts", "plan", "sensors"))
+    packet["answers"].pop("07")
+    assert request(receiver, "/scan", json.dumps(packet))[0] == 422
 
 
 @pytest.mark.parametrize("reply", ["NO DATA", "7E8 02 47 00", "7E8 02 43 01", "7E8 04 43 01 00 00",
